@@ -459,3 +459,92 @@ def test_annotate_seqlets_packed_raises_batch_axes(gata_seqlets):
 		random_state=1)).reshape(2, 3)
 	with pytest.raises(ValueError, match="must have shape"):
 		annotate_seqlets(X, gata_seqlets, "tests/data/test.meme")
+
+
+###
+
+
+@pytest.mark.parametrize("dtype, max_idx", [(torch.uint8, 255), (torch.int8, 127)])
+def test_pairwise_annotations_narrow_integer_max_idx(dtype, max_idx):
+	# Narrow integer inputs at the dtype maximum must not wrap +1 to 0 or -128
+	# when sizing example and annotation axes.
+	X_ex = torch.tensor([[max_idx, 0], [max_idx, 1]], dtype=dtype)
+	y_ex = pairwise_annotations(X_ex)
+	assert y_ex.shape == (2, 2)
+	assert int(y_ex[0, 1]) == 1
+	assert int(y_ex[1, 0]) == 1
+
+	X_ann = torch.tensor([[0, 0], [0, max_idx]], dtype=dtype)
+	y_ann = pairwise_annotations(X_ann)
+	assert y_ann.shape == (max_idx + 1, max_idx + 1)
+	assert int(y_ann[0, max_idx]) == 1
+	assert int(y_ann[max_idx, 0]) == 1
+
+
+def test_pairwise_annotations_spacing_narrow_integer_bounds_and_overlap():
+	# uint8 inputs at example_idx=255 must not wrap 255+1 -> 0, and overlapping
+	# uint8 spans must raise ValueError rather than wrapping start1 - end0 >= 0.
+	X_ok = torch.tensor([
+		[255, 0, 10, 15],
+		[255, 1, 20, 25],
+	], dtype=torch.uint8)
+	y = pairwise_annotations_spacing(X_ok, max_distance=20)
+	assert y.shape == (2, 2, 20)
+	assert int(y[0, 1, 5]) == 1
+	assert int(y[1, 0, 5]) == 1
+
+	X_overlap = torch.tensor([
+		[0, 0, 10, 30],
+		[0, 1, 20, 40],
+	], dtype=torch.uint8)
+	with pytest.raises(ValueError, match="overlapping"):
+		pairwise_annotations_spacing(X_overlap, max_distance=250)
+
+	# A single [0, 255] uint8 row must size the annotation axes to 256 rather
+	# than wrapping 255+1 -> 0, and tensor max_distance must be accepted.
+	X_single_255 = torch.tensor([[0, 255]], dtype=torch.uint8)
+	assert pairwise_annotations(X_single_255).shape == (256, 256)
+
+	X_sp_255 = torch.tensor([[0, 255, 10, 15]], dtype=torch.uint8)
+	assert pairwise_annotations_spacing(X_sp_255,
+		max_distance=torch.tensor(20)).shape == (256, 256, 20)
+
+	# Valid uint8 pair with max_distance > 256 must not wrap in d >= max_distance.
+	X_valid_gap = torch.tensor([
+		[0, 0, 0, 10],
+		[0, 1, 60, 70],
+	], dtype=torch.uint8)
+	y_gap = pairwise_annotations_spacing(X_valid_gap, max_distance=300)
+	assert int(y_gap[0, 1, 50]) == 1
+
+	# INT64_MAX + 1 wraparound with explicit shape must raise IndexError cleanly.
+	with pytest.raises(IndexError):
+		pairwise_annotations(torch.tensor([[0, 2**63 - 1], [0, 0]]), shape=3)
+	with pytest.raises(IndexError):
+		pairwise_annotations_spacing(
+			torch.tensor([[0, 2**63 - 1, 0, 5], [0, 0, 10, 15]]), shape=3)
+
+
+@pytest.mark.parametrize("unique", [True, False])
+@pytest.mark.parametrize("symmetric", [True, False])
+def test_pairwise_annotations_unsorted_examples_and_dtypes(unique, symmetric):
+	X = torch.tensor([
+		[4, 2], [0, 1], [4, 0], [4, 2], [0, 1], [2, 3], [0, 0],
+	], dtype=torch.int64)
+	y64 = pairwise_annotations(X, unique=unique, symmetric=symmetric)
+	yf16 = pairwise_annotations(X, dtype=torch.float16, unique=unique,
+		symmetric=symmetric)
+	assert yf16.dtype == torch.float16
+	assert torch.equal(yf16.to(torch.int64), y64)
+
+	if unique:
+		assert int(y64.diagonal().sum()) == 0
+		assert int(y64[0, 2]) == 1
+		assert int(y64[2, 0]) == int(symmetric)
+	else:
+		assert int(y64[1, 1]) == 1
+		assert int(y64[2, 2]) == 1
+		if not symmetric:
+			assert int(y64[1, 0]) == 2
+			assert int(y64[0, 1]) == 0
+
