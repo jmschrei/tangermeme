@@ -465,7 +465,8 @@ def test_counts_from_coords_generator(match_bigwig):
 
 
 @pytest.mark.parametrize("chrom", ["chr1", "chr6"])
-@pytest.mark.parametrize("in_window, out_window", [(20, 18), (10, 4), (9, 2)])
+@pytest.mark.parametrize("in_window, out_window", [(20, 20), (20, 18), (10, 4),
+	(9, 9), (9, 2)])
 @pytest.mark.parametrize("threshold", [0.0, 10.0])
 def test_extract_and_filter_chrom_bigwig(match_bigwig, chrom, in_window,
 	out_window, threshold):
@@ -540,17 +541,21 @@ def test_extract_matching_loci_bigwig_no_filter(tmp_path, in_window,
 	pandas.testing.assert_frame_equal(result, expected)
 
 
-def test_extract_matching_loci_bigwig_filter(match_bigwig):
+@pytest.mark.parametrize("in_window, out_window", [(10, 4), (10, 10)])
+def test_extract_matching_loci_bigwig_filter(match_bigwig, in_window,
+	out_window):
 	# With signal_beta of 0 the threshold is 0, so every locus drawn has no
 	# positive signal in its middle out_window bases.
 	path, tracks = match_bigwig
 	result = extract_matching_loci("tests/data/test.bed", "tests/data/test.fa",
-		in_window=10, out_window=4, max_n_perc=1.0, bigwig=path,
+		in_window=in_window, out_window=out_window, max_n_perc=1.0, bigwig=path,
 		signal_beta=0.0, chroms=['chr1', 'chr2', 'chr4', 'chr6'],
 		random_state=0)
 
+	left = (in_window - out_window) // 2
 	assert len(result) > 0
-	counts = _expected_counts(tracks, [(chrom, start + 3, start + 7)
-		for chrom, start in zip(result['chrom'], result['start'])])
+	counts = _expected_counts(tracks, [(chrom, start + left,
+		start + left + out_window) for chrom, start in zip(result['chrom'],
+		result['start'])])
 	assert (counts <= 0).all()
 
