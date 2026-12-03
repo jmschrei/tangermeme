@@ -191,6 +191,8 @@ class ConvRuleSeq(torch.nn.Module):
 			self.op = torch.nn.RMSNorm([channels, seq_len])
 		elif rule == "softmax":
 			self.op = torch.nn.Softmax(dim=-1)
+		elif rule == "log_softmax":
+			self.op = torch.nn.LogSoftmax(dim=-1)
 		elif rule == "bilinear":
 			self.op = BilinearOp("...,...->...")
 			self.gate = torch.nn.Conv1d(4, channels, (3,), padding='same')
@@ -689,6 +691,28 @@ class ConvSoftmax(torch.nn.Module):
 		return self.dense(h.reshape(h.shape[0], -1)) * beta + alpha
 
 
+class ConvLogSoftmax(torch.nn.Module):
+	"""conv -> log-softmax over a chosen axis -> dense.
+
+	`dim` is -1 to normalize over length, 1 over channels, or None for torch's
+	implicit choice. `logit_scale` multiplies the logits; raising it drives
+	the smallest probabilities toward zero, where a log of the softmax would
+	underflow.
+	"""
+
+	def __init__(self, seq_len=100, n_outputs=1, dim=-1, channels=8,
+			logit_scale=1.0):
+		super(ConvLogSoftmax, self).__init__()
+		self.logit_scale = logit_scale
+		self.conv = torch.nn.Conv1d(4, channels, (3,), padding='same')
+		self.log_softmax = torch.nn.LogSoftmax(dim=dim)
+		self.dense = torch.nn.Linear(channels * seq_len, n_outputs)
+
+	def forward(self, X, alpha=0, beta=1):
+		h = self.log_softmax(self.conv(X) * self.logit_scale)
+		return self.dense(h.reshape(h.shape[0], -1)) * beta + alpha
+
+
 class ConvBilinear(torch.nn.Module):
 	"""conv, conv -> elementwise BilinearOp product -> dense."""
 
@@ -977,6 +1001,8 @@ class SharedRuleSeq(torch.nn.Module):
 				return torch.nn.RMSNorm([channels, seq_len])
 			elif rule == "softmax":
 				return torch.nn.Softmax(dim=-1)
+			elif rule == "log_softmax":
+				return torch.nn.LogSoftmax(dim=-1)
 			elif rule == "glu":
 				return torch.nn.GLU(dim=1)
 			elif rule == "bilinear":
