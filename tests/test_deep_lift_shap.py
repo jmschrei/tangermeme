@@ -2988,6 +2988,48 @@ def test_deep_lift_shap_log_softmax_batch_axis_raises(X, references, device,
 			references=references, device=device, random_state=0)
 
 
+def _softmax_rule(x, x_ref, g, dim=-1):
+	"""The rule's gradient for the example half, with the upstream gradient g
+	on both halves."""
+
+	module = types.SimpleNamespace(input=torch.cat([x, x_ref]), dim=dim)
+	grad, = _softmax(module, None, (torch.cat([g, g]),))
+	return grad[:len(x)]
+
+
+@pytest.mark.parametrize("gap", [100.0, 1000.0])
+def test_softmax_maxima_far_apart(gap):
+	"""When the example's and the reference's maxima differ by more than
+	float32's exp range, every exponent of one half underflows, and the rule
+	still sums to the change in output."""
+
+	gen = torch.Generator().manual_seed(3)
+	x = torch.randn(4, 1000, generator=gen)
+	x_ref = torch.randn(4, 1000, generator=gen) + gap
+	g = torch.randn(4, 1000, generator=gen)
+
+	grad = _softmax_rule(x, x_ref, g)
+	assert bool(torch.isfinite(grad).all())
+
+	lhs = (grad * (x - x_ref)).sum(dim=-1).double()
+	rhs = (g.double() * (torch.softmax(x.double(), -1)
+		- torch.softmax(x_ref.double(), -1))).sum(dim=-1)
+	torch.testing.assert_close(lhs, rhs, rtol=1e-2, atol=1e-3)
+
+
+def test_softmax_fully_masked_row_is_finite():
+	"""An example row masked to -inf throughout has an underflowed sum and no
+	finite log-sum-exp; the rule stays finite there and in the other rows."""
+
+	gen = torch.Generator().manual_seed(4)
+	x = torch.randn(3, 6, generator=gen)
+	x_ref = torch.randn(3, 6, generator=gen)
+	x[0] = float("-inf")
+	g = torch.randn(3, 6, generator=gen)
+
+	assert bool(torch.isfinite(_softmax_rule(x, x_ref, g)).all())
+
+
 def test_deep_lift_shap_multihead_attention(X, references, device):
 	"""Attention built from hookable modules satisfies summation-to-delta."""
 

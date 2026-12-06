@@ -824,14 +824,31 @@ def _softmax(module, grad_input, grad_output):
 	a_ref = torch.exp(x_ref - c)
 	s = a.sum(dim=dim, keepdim=True)
 	s_ref = a_ref.sum(dim=dim, keepdim=True)
-	# s underflows to zero, which makes log(v) below NaN, only when a mask
-	# differs between an example and its reference. Such a row carries no
-	# attribution, so the clamped value does not matter.
+	# s underflows when every a of one half does: when the two halves' maxima
+	# differ by more than exp's range, or a mask differs between them. The
+	# clamped v still gives the right limit in -v * v_ref / Δv, so only log(v)
+	# and y need their true values, which logsumexp gives without
+	# underflowing. A row masked to -inf throughout has no true value and
+	# keeps the clamped one. The logsumexp runs only when some sum underflowed.
 	tiny = torch.finfo(s.dtype).tiny
 	v = s.clamp_min(tiny).reciprocal()
 	v_ref = s_ref.clamp_min(tiny).reciprocal()
-	y = a * v
-	y_ref = a_ref * v_ref
+
+	if bool((s < tiny).any() | (s_ref < tiny).any()):
+		lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
+		lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
+		under = (s < tiny) & torch.isfinite(lse)
+		under_ref = (s_ref < tiny) & torch.isfinite(lse_ref)
+
+		log_v = torch.where(under, -lse, torch.log(v))
+		log_v_ref = torch.where(under_ref, -lse_ref, torch.log(v_ref))
+		y = torch.where(under, torch.exp(x - c - lse), a * v)
+		y_ref = torch.where(under_ref, torch.exp(x_ref - c - lse_ref),
+			a_ref * v_ref)
+	else:
+		log_v, log_v_ref = torch.log(v), torch.log(v_ref)
+		y = a * v
+		y_ref = a_ref * v_ref
 
 	# Multiplier for x_j -> a_j, with derivative fallback.
 	# m_{x_j -> a_j} = Δa_j / Δx_j
@@ -842,7 +859,7 @@ def _softmax(module, grad_input, grad_output):
 	# Define a few intermediate quantities for the log-ratio multipliers.
 	delta_y = y - y_ref
 	delta_v = v - v_ref
-	delta_log_v = torch.log(v) - torch.log(v_ref)
+	delta_log_v = log_v - log_v_ref
 
 	# Δlog(a_j) is Δx_j, since log(a_j) = x_j - c with the same c on both
 	# sides, so Δlog(y_j) = Δlog(a_j) + Δlog(v) reuses delta_x.
