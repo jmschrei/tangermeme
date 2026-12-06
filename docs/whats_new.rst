@@ -23,7 +23,7 @@ io
 deep_lift_shap
 --------------
 
-	- ``torch.nn.LogSoftmax`` has a DeepLIFT rule, ``_log_softmax``, in the table ``deep_lift_shap`` and ``pisa`` share. It was treated as linear, so a model with a log-softmax, such as the negative entropy ``sum(softmax(x) * log_softmax(x))`` of a predicted profile, gave attributions that did not sum to the change in its output. The rule decomposes the operation as the softmax rule does, without its last step, and takes no logarithm of a probability, so a logit far below the others cannot underflow to ``log(0)``; a softmax followed by the rescale rule at a log gives the same multipliers in exact arithmetic but not once some probabilities round to zero. ``dim=None`` follows torch's implicit choice of axis, which for a three-dimensional input is the batch axis and raises.
+	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.LogSoftmax``, which they treated as linear, so a model with one, such as the negative entropy ``sum(softmax(x) * log_softmax(x))`` of a predicted profile, got attributions that did not sum to the change in its output. As for ``torch.nn.Softmax``, normalizing over the batch axis raises, which with ``dim=None`` is the case for a three-dimensional input. Thanks @adamyhe!
 
 Version 1.6.0
 =============
