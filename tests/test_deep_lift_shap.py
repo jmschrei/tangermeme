@@ -2988,6 +2988,38 @@ def test_deep_lift_shap_log_softmax_batch_axis_raises(X, references, device,
 			references=references, device=device, random_state=0)
 
 
+@pytest.mark.parametrize("rule, op", [(_softmax, torch.nn.Softmax),
+	(_log_softmax, torch.nn.LogSoftmax)])
+@pytest.mark.parametrize("ndim", [2, 4])
+def test_softmax_rules_dim_none_follow_torch(rule, op, ndim):
+	"""With dim=None, torch normalizes an input of two or four dimensions
+	over its second axis, and both rules do too."""
+
+	gen = torch.Generator().manual_seed(5)
+	shape = (6, 5, 7, 3)[:ndim]
+	inp = torch.randn(*shape, generator=gen)
+	g = torch.randn(*shape, generator=gen)
+
+	with warnings.catch_warnings():
+		# torch warns that the implicit dim is deprecated.
+		warnings.simplefilter("ignore", category=UserWarning)
+		torch.testing.assert_close(op(dim=None)(inp), op(dim=1)(inp))
+
+	grad, = rule(types.SimpleNamespace(input=inp, dim=None), None, (g,))
+	grad_, = rule(types.SimpleNamespace(input=inp, dim=1), None, (g,))
+	assert torch.equal(grad, grad_)
+
+
+@pytest.mark.parametrize("rule", [_softmax, _log_softmax])
+def test_softmax_rules_dim_none_batch_axis_raises(rule):
+	"""With dim=None, torch normalizes a three-dimensional input over its
+	first axis, the batch axis, which both rules reject."""
+
+	inp = torch.randn(4, 5, 7)
+	module = types.SimpleNamespace(input=inp, dim=None)
+	assert_raises(ValueError, rule, module, None, (torch.ones_like(inp),))
+
+
 def _softmax_rule(x, x_ref, g, dim=-1):
 	"""The rule's gradient for the example half, with the upstream gradient g
 	on both halves."""

@@ -766,7 +766,9 @@ def _softmax(module, grad_input, grad_output):
 
 	The rule is applied along whichever axis the module normalizes over. Only
 	the batch axis is rejected, because DeepLIFT stacks each example with its
-	reference along it and a softmax over that axis would mix the two.
+	reference along it and a softmax over that axis would mix the two. A `dim`
+	of None normalizes over the axis torch's implicit choice picks: the first
+	for a tensor of one or three dimensions, the second otherwise.
 
 
 	Parameters
@@ -800,7 +802,9 @@ def _softmax(module, grad_input, grad_output):
 	"""
 
 	dim = module.dim
-	if dim < 0:
+	if dim is None:
+		dim = 0 if module.input.ndim in (0, 1, 3) else 1
+	elif dim < 0:
 		dim = module.input.ndim + dim
 
 	if dim == 0:
