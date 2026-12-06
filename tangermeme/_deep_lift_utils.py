@@ -829,21 +829,26 @@ def _softmax(module, grad_input, grad_output):
 	# clamped v still gives the right limit in -v * v_ref / Δv, so only log(v)
 	# and y need their true values, which logsumexp gives without
 	# underflowing. A row masked to -inf throughout has no true value and
-	# keeps the clamped one.
+	# keeps the clamped one. The logsumexp runs only when some sum underflowed.
 	tiny = torch.finfo(s.dtype).tiny
 	v = s.clamp_min(tiny).reciprocal()
 	v_ref = s_ref.clamp_min(tiny).reciprocal()
 
-	lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
-	lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
-	under = (s < tiny) & torch.isfinite(lse)
-	under_ref = (s_ref < tiny) & torch.isfinite(lse_ref)
+	if bool((s < tiny).any() | (s_ref < tiny).any()):
+		lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
+		lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
+		under = (s < tiny) & torch.isfinite(lse)
+		under_ref = (s_ref < tiny) & torch.isfinite(lse_ref)
 
-	log_v = torch.where(under, -lse, torch.log(v))
-	log_v_ref = torch.where(under_ref, -lse_ref, torch.log(v_ref))
-	y = torch.where(under, torch.exp(x - c - lse), a * v)
-	y_ref = torch.where(under_ref, torch.exp(x_ref - c - lse_ref),
-		a_ref * v_ref)
+		log_v = torch.where(under, -lse, torch.log(v))
+		log_v_ref = torch.where(under_ref, -lse_ref, torch.log(v_ref))
+		y = torch.where(under, torch.exp(x - c - lse), a * v)
+		y_ref = torch.where(under_ref, torch.exp(x_ref - c - lse_ref),
+			a_ref * v_ref)
+	else:
+		log_v, log_v_ref = torch.log(v), torch.log(v_ref)
+		y = a * v
+		y_ref = a_ref * v_ref
 
 	# Multiplier for x_j -> a_j, with derivative fallback.
 	# m_{x_j -> a_j} = Δa_j / Δx_j
