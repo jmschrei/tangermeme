@@ -25,6 +25,8 @@ deep_lift_shap
 
 	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.LogSoftmax``, which they treated as linear, so a model with one, such as the negative entropy ``sum(softmax(x) * log_softmax(x))`` of a predicted profile, got attributions that did not sum to the change in its output. As for ``torch.nn.Softmax``, normalizing over the batch axis raises, which with ``dim=None`` is the case for a three-dimensional input. Thanks @adamyhe!
 
+	- The ``torch.nn.Softmax`` rule sums to the change in output when an example's and its reference's largest logits differ by more than float32's exponent range, about 88. Every exponent of one of the two then underflowed to zero, and the attributions missed the change in output by several times its size. Thanks @adamyhe!
+
 Version 1.6.0
 =============
 
