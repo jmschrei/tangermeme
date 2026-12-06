@@ -4,7 +4,7 @@ A rule is registered per module type. Covered: the elementwise activations
 (`ReLU`, `ReLU6`, `LeakyReLU`, `RReLU`, `PReLU`, `ELU`, `CELU`, `SELU`,
 `GELU`, `SiLU`, `Mish`, `Sigmoid`, `LogSigmoid`, `Tanh`, `Softplus`,
 `Softshrink`), `MaxPool1d`, `MaxPool2d`, and the coupling ops `Softmax`
-(any non-batch axis), `LayerNorm`, `RMSNorm`, `GLU` and
+and `LogSoftmax` (any non-batch axis), `LayerNorm`, `RMSNorm`, `GLU` and
 `tangermeme.deep_lift_shap.BilinearOp`. `Conv*`, `Linear`, `BatchNorm*`,
 `Embedding`, `AvgPool*`, adds, concatenations, reshapes and `masked_fill`
 with a constant are linear and need nothing. Anything else non-linear is
@@ -42,7 +42,8 @@ fixtures it was run on: a conv model with a functional softmax gate reported
 ## Route 1: rewrite the op as a module (preferred)
 
 The ops are parameterless, so the rewrite changes structure only and the
-checkpoint loads unchanged. Functional `softmax` becomes `torch.nn.Softmax`;
+checkpoint loads unchanged. Functional `softmax` becomes `torch.nn.Softmax`
+and functional `log_softmax` `torch.nn.LogSoftmax`;
 a functional product, `matmul` or `einsum` becomes `BilinearOp(equation)`,
 which is `torch.matmul` for `equation=None`, the elementwise product for
 `"...,...->..."`, and `torch.einsum(equation, left, right)` otherwise, with

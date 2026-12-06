@@ -36,6 +36,7 @@ from tangermeme._deep_lift_utils import _bilinear
 from tangermeme._deep_lift_utils import _glu
 from tangermeme._deep_lift_utils import _build_nonlinear_ops
 from tangermeme._deep_lift_utils import _softmax
+from tangermeme._deep_lift_utils import _log_softmax
 from tangermeme._deep_lift_utils import _layernorm
 from tangermeme._deep_lift_utils import _layer_normalization_helper
 from tangermeme._deep_lift_utils import _layer_normalization_stats
@@ -73,6 +74,7 @@ from .toy_models import MultiInputMultiOutput
 from .toy_models import ConvLayerNorm
 from .toy_models import ConvRMSNorm
 from .toy_models import ConvSoftmax
+from .toy_models import ConvLogSoftmax
 from .toy_models import ConvGLU
 from .toy_models import ConvBilinear
 from .toy_models import ConvBilinearMatmul
@@ -1779,6 +1781,7 @@ RULE_MODELS = [
 	(ConvLayerNorm, None),
 	(ConvRMSNorm, None),
 	(ConvSoftmax, None),
+	(ConvLogSoftmax, None),
 	(ConvGLU, None),
 	(ConvBilinear, None),
 	(ConvBilinearMatmul, None),
@@ -1787,8 +1790,9 @@ RULE_MODELS = [
 	(ConvCustomGate, CustomGate),
 ]
 
-RULE_IDS = ["layernorm", "rmsnorm", "softmax", "glu", "bilinear_elementwise",
-	"bilinear_matmul", "bilinear_einsum", "custom_nonlinear", "custom_bilinear"]
+RULE_IDS = ["layernorm", "rmsnorm", "softmax", "log_softmax", "glu",
+	"bilinear_elementwise", "bilinear_matmul", "bilinear_einsum",
+	"custom_nonlinear", "custom_bilinear"]
 
 RULE_PARAMS = pytest.mark.parametrize("model_cls,op", RULE_MODELS, ids=RULE_IDS)
 
@@ -2004,6 +2008,17 @@ RULE_REGRESSION = {
 		 [-0.0007,  0.0000,  0.0000, -0.0000],
 		 [-0.0000,  0.0145,  0.0000, -0.0000],
 		 [ 0.0000, -0.0000,  0.0000,  0.0052]]],
+
+	"ConvLogSoftmax": [
+		[[ 0.0007, -0.0000, -0.0000,  0.0173],
+		 [-0.0000,  0.0000,  0.0382, -0.0000],
+		 [-0.0000,  0.0000,  0.0000, -0.0000],
+		 [ 0.0000, -0.0099,  0.0000,  0.0000]],
+
+		[[ 0.0000,  0.0000, -0.0157,  0.0000],
+		 [ 0.0002,  0.0000,  0.0000, -0.0000],
+		 [-0.0000,  0.0128,  0.0000, -0.0000],
+		 [ 0.0000,  0.0000,  0.0000,  0.0078]]],
 
 	"ConvGLU": [
 		[[-0.0011,  0.0000, -0.0000,  0.0102],
@@ -2812,6 +2827,167 @@ def test_deep_lift_shap_softmax_batch_axis_raises(X, references, device):
 		device=device, random_state=0)
 
 
+def _log_softmax_rule(x, x_ref, g, dim=-1):
+	"""The rule's gradient for the example half, with the upstream gradient g
+	on both halves."""
+
+	module = types.SimpleNamespace(input=torch.cat([x, x_ref]), dim=dim)
+	grad, = _log_softmax(module, None, (torch.cat([g, g]),))
+	return grad[:len(x)]
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1.0, 30.0])
+def test_log_softmax_sums_to_the_change_in_output(scale):
+	"""sum_j grad_j (x_j - x_ref_j) = sum_j g_j (y_j - y_ref_j), for logits
+	far apart and close together, in float64."""
+
+	gen = torch.Generator().manual_seed(0)
+	x = torch.randn(6, 50, generator=gen, dtype=torch.float64) * 5
+	x_ref = x + torch.randn(6, 50, generator=gen, dtype=torch.float64) * scale
+	g = torch.randn(6, 50, generator=gen, dtype=torch.float64)
+
+	grad = _log_softmax_rule(x, x_ref, g)
+	lhs = (grad * (x - x_ref)).sum(dim=-1)
+	rhs = (g * (torch.log_softmax(x, -1) - torch.log_softmax(x_ref, -1))).sum(
+		dim=-1)
+	torch.testing.assert_close(lhs, rhs, rtol=1e-10, atol=1e-12)
+
+
+def test_log_softmax_is_the_gradient_when_nothing_moves():
+	"""At x = x_ref every secant falls back to the derivative at the
+	reference, and the rule is the ordinary vector-Jacobian product."""
+
+	gen = torch.Generator().manual_seed(1)
+	x = torch.randn(4, 30, generator=gen, dtype=torch.float64)
+	g = torch.randn(4, 30, generator=gen, dtype=torch.float64)
+
+	expected = g - torch.softmax(x, -1) * g.sum(dim=-1, keepdim=True)
+	torch.testing.assert_close(_log_softmax_rule(x, x.clone(), g), expected)
+
+
+def test_log_softmax_does_not_underflow():
+	"""A logit 1,000 below the others has a probability of exp(-1000), zero
+	in float32, and the rule still sums to the change in output."""
+
+	x = torch.zeros(1, 8)
+	x[0, 0] = -1000.0
+	x_ref = torch.zeros(1, 8)
+	g = torch.ones(1, 8)
+
+	grad = _log_softmax_rule(x, x_ref, g)
+	assert bool(torch.isfinite(grad).all())
+
+	dy = (g * (torch.log_softmax(x, -1) - torch.log_softmax(x_ref, -1))).sum()
+	torch.testing.assert_close((grad * (x - x_ref)).sum(), dy)
+
+
+@pytest.mark.parametrize("gap", [100.0, 1000.0])
+def test_log_softmax_maxima_far_apart(gap):
+	"""When the example's and the reference's maxima differ by more than
+	float32's exp range, every exponent of one half underflows, and the rule
+	still sums to the change in output."""
+
+	gen = torch.Generator().manual_seed(3)
+	x = torch.randn(4, 1000, generator=gen)
+	x_ref = torch.randn(4, 1000, generator=gen) + gap
+	g = torch.randn(4, 1000, generator=gen)
+
+	grad = _log_softmax_rule(x, x_ref, g)
+	assert bool(torch.isfinite(grad).all())
+
+	lhs = (grad * (x - x_ref)).sum(dim=-1).double()
+	rhs = (g.double() * (torch.log_softmax(x.double(), -1)
+		- torch.log_softmax(x_ref.double(), -1))).sum(dim=-1)
+	torch.testing.assert_close(lhs, rhs, rtol=1e-2, atol=1e-3)
+
+
+def test_log_softmax_fully_masked_row_is_finite():
+	"""An example row masked to -inf throughout has an underflowed sum and no
+	finite log-sum-exp; the rule stays finite there and in the other rows."""
+
+	gen = torch.Generator().manual_seed(4)
+	x = torch.randn(3, 6, generator=gen)
+	x_ref = torch.randn(3, 6, generator=gen)
+	x[0] = float("-inf")
+	g = torch.randn(3, 6, generator=gen)
+
+	assert bool(torch.isfinite(_log_softmax_rule(x, x_ref, g)).all())
+
+
+def test_log_softmax_keeps_half_precision_finite():
+	gen = torch.Generator().manual_seed(2)
+	x = torch.randn(4, 30, generator=gen).half()
+	x_ref = torch.randn(4, 30, generator=gen).half()
+
+	grad = _log_softmax_rule(x, x_ref, torch.ones_like(x))
+	assert grad.dtype == torch.float32
+	assert bool(torch.isfinite(grad).all())
+
+
+def test_deep_lift_shap_log_softmax_peaked_logits(X, references, device):
+	"""Peaked logits drive most probabilities toward zero, where a log of the
+	softmax underflows, and summation-to-delta still holds."""
+
+	torch.manual_seed(0)
+	model = ConvLogSoftmax(logit_scale=25.0).double()
+
+	X, references = X[:4].double(), references[:4].double()
+
+	X_attr = deep_lift_shap(model, X, references=references, device=device,
+		random_state=0, warning_threshold=numpy.inf)
+
+	with torch.no_grad():
+		y = model(X)[:, 0]
+		y_ref = model(references.reshape(-1, *X.shape[1:]))[:, 0]
+		y_ref = y_ref.reshape(references.shape[:2]).mean(dim=-1)
+
+	deltas = X_attr.sum(dim=(1, 2)).cpu() - (y - y_ref).cpu()
+	assert_array_almost_equal(deltas, numpy.zeros(X.shape[0]), 4)
+
+
+def test_deep_lift_shap_log_softmax_channel_axis(X, references, device):
+	"""The rule follows the axis the module normalizes over, here the
+	channels, reachable as both 1 and -2."""
+
+	torch.manual_seed(0)
+	pos = ConvLogSoftmax(dim=1)
+
+	torch.manual_seed(0)
+	neg = ConvLogSoftmax(dim=-2)
+
+	with warnings.catch_warnings():
+		warnings.simplefilter("error", category=RuntimeWarning)
+
+		X_attr0 = deep_lift_shap(pos, X, references=references,
+			device=device, random_state=0, warning_threshold=_rule_threshold(
+			device))
+
+	X_attr1 = deep_lift_shap(neg, X, references=references, device=device,
+		random_state=0)
+
+	assert_array_almost_equal(X_attr0, X_attr1, 4)
+
+
+@pytest.mark.parametrize("dim", [0, None])
+def test_deep_lift_shap_log_softmax_batch_axis_raises(X, references, device,
+		dim):
+	"""LogSoftmax over the batch axis cannot be supported, as for the
+	softmax. With dim=None, torch normalizes a three-dimensional input over
+	its first axis, the batch axis, and the rule follows torch rather than
+	quietly normalizing over another."""
+
+	torch.manual_seed(0)
+	model = ConvLogSoftmax(dim=dim)
+
+	with warnings.catch_warnings():
+		# torch warns that the implicit dim of LogSoftmax(dim=None) is
+		# deprecated.
+		warnings.simplefilter("ignore", category=UserWarning)
+
+		assert_raises(ValueError, deep_lift_shap, model, X,
+			references=references, device=device, random_state=0)
+
+
 def test_deep_lift_shap_multihead_attention(X, references, device):
 	"""Attention built from hookable modules satisfies summation-to-delta."""
 
@@ -3355,6 +3531,7 @@ def test_build_nonlinear_ops_covers_the_documented_types():
 	assert ops[torch.nn.MaxPool1d] is _maxpool
 	assert ops[torch.nn.MaxPool2d] is _maxpool
 	assert ops[torch.nn.Softmax] is _softmax
+	assert ops[torch.nn.LogSoftmax] is _log_softmax
 	assert ops[torch.nn.LayerNorm] is _layernorm
 	assert ops[torch.nn.RMSNorm] is _rmsnorm
 	assert ops[torch.nn.GLU] is _glu
