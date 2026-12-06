@@ -983,12 +983,17 @@ def _log_softmax(module, grad_input, grad_output):
 	# one half underflows and its clamped v is wrong. The clamped v still
 	# gives the right limit in -v * v_ref / delta_v, so only log(v) needs its
 	# true value, which logsumexp gives without underflowing. A row masked
-	# to -inf throughout has no true value and keeps the clamped one.
-	lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
-	lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
-	log_v = torch.where((s < tiny) & torch.isfinite(lse), -lse, torch.log(v))
-	log_v_ref = torch.where((s_ref < tiny) & torch.isfinite(lse_ref),
-		-lse_ref, torch.log(v_ref))
+	# to -inf throughout has no true value and keeps the clamped one. The
+	# logsumexp runs only when some sum underflowed.
+	if bool((s < tiny).any() | (s_ref < tiny).any()):
+		lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
+		lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
+		log_v = torch.where((s < tiny) & torch.isfinite(lse), -lse,
+			torch.log(v))
+		log_v_ref = torch.where((s_ref < tiny) & torch.isfinite(lse_ref),
+			-lse_ref, torch.log(v_ref))
+	else:
+		log_v, log_v_ref = torch.log(v), torch.log(v_ref)
 
 	delta_x = x - x_ref
 	mult_x_to_a = torch.where(delta_x.abs() > 1e-6, (a - a_ref) / delta_x,
