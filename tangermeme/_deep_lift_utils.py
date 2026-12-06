@@ -912,7 +912,8 @@ def _log_softmax(module, grad_input, grad_output):
 
 	The two secants fall back where their changes are below 1e-6, to `a_ref`
 	and `1 / v_ref`, as the softmax rule's do. No probability's logarithm is
-	taken, so a logit far below the others cannot underflow to `log(0)`.
+	taken, so a logit far below the others cannot underflow to `log(0)`, and
+	log(v) comes from logsumexp where every a of one half underflows.
 	Composing the softmax rule with the rescale rule at a log gives the same
 	multipliers in exact arithmetic, but not once some probabilities round to
 	zero.
@@ -973,8 +974,21 @@ def _log_softmax(module, grad_input, grad_output):
 	a_ref = torch.exp(x_ref - c)
 
 	tiny = torch.finfo(dtype).tiny
-	v = a.sum(dim=dim, keepdim=True).clamp_min(tiny).reciprocal()
-	v_ref = a_ref.sum(dim=dim, keepdim=True).clamp_min(tiny).reciprocal()
+	s = a.sum(dim=dim, keepdim=True)
+	s_ref = a_ref.sum(dim=dim, keepdim=True)
+	v = s.clamp_min(tiny).reciprocal()
+	v_ref = s_ref.clamp_min(tiny).reciprocal()
+
+	# When the two halves' maxima differ by more than exp's range, every a of
+	# one half underflows and its clamped v is wrong. The clamped v still
+	# gives the right limit in -v * v_ref / delta_v, so only log(v) needs its
+	# true value, which logsumexp gives without underflowing. A row masked
+	# to -inf throughout has no true value and keeps the clamped one.
+	lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
+	lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
+	log_v = torch.where((s < tiny) & torch.isfinite(lse), -lse, torch.log(v))
+	log_v_ref = torch.where((s_ref < tiny) & torch.isfinite(lse_ref),
+		-lse_ref, torch.log(v_ref))
 
 	delta_x = x - x_ref
 	mult_x_to_a = torch.where(delta_x.abs() > 1e-6, (a - a_ref) / delta_x,
@@ -982,7 +996,7 @@ def _log_softmax(module, grad_input, grad_output):
 
 	delta_v = v - v_ref
 	mult_v_to_log_v = torch.where(delta_v.abs() > 1e-6,
-		(torch.log(v) - torch.log(v_ref)) / delta_v, v_ref.reciprocal())
+		(log_v - log_v_ref) / delta_v, v_ref.reciprocal())
 
 	# The multiplier from x_j through a_j, s and v to log(v), which every
 	# output shares.
