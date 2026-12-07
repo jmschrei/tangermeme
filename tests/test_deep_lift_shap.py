@@ -2827,12 +2827,12 @@ def test_deep_lift_shap_softmax_batch_axis_raises(X, references, device):
 		device=device, random_state=0)
 
 
-def _log_softmax_rule(x, x_ref, g, dim=-1):
-	"""The rule's gradient for the example half, with the upstream gradient g
-	on both halves."""
+def _rule_grad(rule, x, x_ref, g, dim=-1):
+	"""A softmax or log-softmax rule's gradient for the example half, with
+	the upstream gradient g on both halves."""
 
 	module = types.SimpleNamespace(input=torch.cat([x, x_ref]), dim=dim)
-	grad, = _log_softmax(module, None, (torch.cat([g, g]),))
+	grad, = rule(module, None, (torch.cat([g, g]),))
 	return grad[:len(x)]
 
 
@@ -2846,7 +2846,7 @@ def test_log_softmax_sums_to_the_change_in_output(scale):
 	x_ref = x + torch.randn(6, 50, generator=gen, dtype=torch.float64) * scale
 	g = torch.randn(6, 50, generator=gen, dtype=torch.float64)
 
-	grad = _log_softmax_rule(x, x_ref, g)
+	grad = _rule_grad(_log_softmax, x, x_ref, g)
 	lhs = (grad * (x - x_ref)).sum(dim=-1)
 	rhs = (g * (torch.log_softmax(x, -1) - torch.log_softmax(x_ref, -1))).sum(
 		dim=-1)
@@ -2862,7 +2862,7 @@ def test_log_softmax_is_the_gradient_when_nothing_moves():
 	g = torch.randn(4, 30, generator=gen, dtype=torch.float64)
 
 	expected = g - torch.softmax(x, -1) * g.sum(dim=-1, keepdim=True)
-	torch.testing.assert_close(_log_softmax_rule(x, x.clone(), g), expected)
+	torch.testing.assert_close(_rule_grad(_log_softmax, x, x.clone(), g), expected)
 
 
 def test_log_softmax_does_not_underflow():
@@ -2874,15 +2874,17 @@ def test_log_softmax_does_not_underflow():
 	x_ref = torch.zeros(1, 8)
 	g = torch.ones(1, 8)
 
-	grad = _log_softmax_rule(x, x_ref, g)
+	grad = _rule_grad(_log_softmax, x, x_ref, g)
 	assert bool(torch.isfinite(grad).all())
 
 	dy = (g * (torch.log_softmax(x, -1) - torch.log_softmax(x_ref, -1))).sum()
 	torch.testing.assert_close((grad * (x - x_ref)).sum(), dy)
 
 
+@pytest.mark.parametrize("rule, op", [(_softmax, torch.softmax),
+	(_log_softmax, torch.log_softmax)])
 @pytest.mark.parametrize("gap", [100.0, 1000.0])
-def test_log_softmax_maxima_far_apart(gap):
+def test_softmax_rules_maxima_far_apart(rule, op, gap):
 	"""When the example's and the reference's maxima differ by more than
 	float32's exp range, every exponent of one half underflows, and the rule
 	still sums to the change in output."""
@@ -2892,16 +2894,17 @@ def test_log_softmax_maxima_far_apart(gap):
 	x_ref = torch.randn(4, 1000, generator=gen) + gap
 	g = torch.randn(4, 1000, generator=gen)
 
-	grad = _log_softmax_rule(x, x_ref, g)
+	grad = _rule_grad(rule, x, x_ref, g)
 	assert bool(torch.isfinite(grad).all())
 
 	lhs = (grad * (x - x_ref)).sum(dim=-1).double()
-	rhs = (g.double() * (torch.log_softmax(x.double(), -1)
-		- torch.log_softmax(x_ref.double(), -1))).sum(dim=-1)
+	rhs = (g.double() * (op(x.double(), -1) - op(x_ref.double(), -1))).sum(
+		dim=-1)
 	torch.testing.assert_close(lhs, rhs, rtol=1e-2, atol=1e-3)
 
 
-def test_log_softmax_fully_masked_row_is_finite():
+@pytest.mark.parametrize("rule", [_softmax, _log_softmax])
+def test_softmax_rules_fully_masked_row_is_finite(rule):
 	"""An example row masked to -inf throughout has an underflowed sum and no
 	finite log-sum-exp; the rule stays finite there and in the other rows."""
 
@@ -2911,7 +2914,7 @@ def test_log_softmax_fully_masked_row_is_finite():
 	x[0] = float("-inf")
 	g = torch.randn(3, 6, generator=gen)
 
-	assert bool(torch.isfinite(_log_softmax_rule(x, x_ref, g)).all())
+	assert bool(torch.isfinite(_rule_grad(rule, x, x_ref, g)).all())
 
 
 def test_log_softmax_keeps_half_precision_finite():
@@ -2919,7 +2922,7 @@ def test_log_softmax_keeps_half_precision_finite():
 	x = torch.randn(4, 30, generator=gen).half()
 	x_ref = torch.randn(4, 30, generator=gen).half()
 
-	grad = _log_softmax_rule(x, x_ref, torch.ones_like(x))
+	grad = _rule_grad(_log_softmax, x, x_ref, torch.ones_like(x))
 	assert grad.dtype == torch.float32
 	assert bool(torch.isfinite(grad).all())
 
@@ -2988,46 +2991,36 @@ def test_deep_lift_shap_log_softmax_batch_axis_raises(X, references, device,
 			references=references, device=device, random_state=0)
 
 
-def _softmax_rule(x, x_ref, g, dim=-1):
-	"""The rule's gradient for the example half, with the upstream gradient g
-	on both halves."""
+@pytest.mark.parametrize("rule, op", [(_softmax, torch.nn.Softmax),
+	(_log_softmax, torch.nn.LogSoftmax)])
+@pytest.mark.parametrize("ndim", [2, 4])
+def test_softmax_rules_dim_none_follow_torch(rule, op, ndim):
+	"""With dim=None, torch normalizes an input of two or four dimensions
+	over its second axis, and both rules do too."""
 
-	module = types.SimpleNamespace(input=torch.cat([x, x_ref]), dim=dim)
-	grad, = _softmax(module, None, (torch.cat([g, g]),))
-	return grad[:len(x)]
+	gen = torch.Generator().manual_seed(5)
+	shape = (6, 5, 7, 3)[:ndim]
+	inp = torch.randn(*shape, generator=gen)
+	g = torch.randn(*shape, generator=gen)
 
+	with warnings.catch_warnings():
+		# torch warns that the implicit dim is deprecated.
+		warnings.simplefilter("ignore", category=UserWarning)
+		torch.testing.assert_close(op(dim=None)(inp), op(dim=1)(inp))
 
-@pytest.mark.parametrize("gap", [100.0, 1000.0])
-def test_softmax_maxima_far_apart(gap):
-	"""When the example's and the reference's maxima differ by more than
-	float32's exp range, every exponent of one half underflows, and the rule
-	still sums to the change in output."""
-
-	gen = torch.Generator().manual_seed(3)
-	x = torch.randn(4, 1000, generator=gen)
-	x_ref = torch.randn(4, 1000, generator=gen) + gap
-	g = torch.randn(4, 1000, generator=gen)
-
-	grad = _softmax_rule(x, x_ref, g)
-	assert bool(torch.isfinite(grad).all())
-
-	lhs = (grad * (x - x_ref)).sum(dim=-1).double()
-	rhs = (g.double() * (torch.softmax(x.double(), -1)
-		- torch.softmax(x_ref.double(), -1))).sum(dim=-1)
-	torch.testing.assert_close(lhs, rhs, rtol=1e-2, atol=1e-3)
+	grad, = rule(types.SimpleNamespace(input=inp, dim=None), None, (g,))
+	grad_, = rule(types.SimpleNamespace(input=inp, dim=1), None, (g,))
+	assert torch.equal(grad, grad_)
 
 
-def test_softmax_fully_masked_row_is_finite():
-	"""An example row masked to -inf throughout has an underflowed sum and no
-	finite log-sum-exp; the rule stays finite there and in the other rows."""
+@pytest.mark.parametrize("rule", [_softmax, _log_softmax])
+def test_softmax_rules_dim_none_batch_axis_raises(rule):
+	"""With dim=None, torch normalizes a three-dimensional input over its
+	first axis, the batch axis, which both rules reject."""
 
-	gen = torch.Generator().manual_seed(4)
-	x = torch.randn(3, 6, generator=gen)
-	x_ref = torch.randn(3, 6, generator=gen)
-	x[0] = float("-inf")
-	g = torch.randn(3, 6, generator=gen)
-
-	assert bool(torch.isfinite(_softmax_rule(x, x_ref, g)).all())
+	inp = torch.randn(4, 5, 7)
+	module = types.SimpleNamespace(input=inp, dim=None)
+	assert_raises(ValueError, rule, module, None, (torch.ones_like(inp),))
 
 
 def test_deep_lift_shap_multihead_attention(X, references, device):
