@@ -27,6 +27,11 @@ deep_lift_shap
 
 	- The ``torch.nn.Softmax`` rule sums to the change in output when an example's largest logit and its reference's differ by more than about 88, where every exponent of one of the two underflowed, and it takes ``dim=None``, where it raised a ``TypeError``. Both rules raise a ``ValueError`` when they normalize over the batch axis. Thanks @adamyhe!
 
+utils
+-----
+
+	- ``unchunk`` with ``overlap`` above 0 returns the whole sequence when it gave a single chunk, where it trimmed ``overlap // 2`` positions from the left and the rest of ``overlap`` from the right and returned ``size - overlap`` positions. Sequences that gave two or more chunks, and any ``overlap`` of 0, were already reconstructed in full. Thanks @rpinho!
+
 Version 1.6.0
 =============
 
