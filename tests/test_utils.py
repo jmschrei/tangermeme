@@ -953,7 +953,7 @@ def test_unchunk():
 def test_unchunk_single_chunk():
 	# a lone chunk has no neighbor to overlap with, so nothing is trimmed
 	lengths = [23, 30, 44]
-	X0 = [torch.randn(4, l) for l in lengths]
+	X0 = [torch.randn(4, length) for length in lengths]
 
 	for overlap in 1, 2, 6:
 		X = chunk(X0[:2], size=23, overlap=overlap)
