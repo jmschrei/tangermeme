@@ -766,7 +766,9 @@ def _softmax(module, grad_input, grad_output):
 
 	The rule is applied along whichever axis the module normalizes over. Only
 	the batch axis is rejected, because DeepLIFT stacks each example with its
-	reference along it and a softmax over that axis would mix the two.
+	reference along it and a softmax over that axis would mix the two. A `dim`
+	of None normalizes over the axis torch's implicit choice picks: the first
+	for a tensor of one or three dimensions, the second otherwise.
 
 
 	Parameters
@@ -800,7 +802,9 @@ def _softmax(module, grad_input, grad_output):
 	"""
 
 	dim = module.dim
-	if dim < 0:
+	if dim is None:
+		dim = 0 if module.input.ndim in (0, 1, 3) else 1
+	elif dim < 0:
 		dim = module.input.ndim + dim
 
 	if dim == 0:
@@ -824,14 +828,31 @@ def _softmax(module, grad_input, grad_output):
 	a_ref = torch.exp(x_ref - c)
 	s = a.sum(dim=dim, keepdim=True)
 	s_ref = a_ref.sum(dim=dim, keepdim=True)
-	# s underflows to zero, which makes log(v) below NaN, only when a mask
-	# differs between an example and its reference. Such a row carries no
-	# attribution, so the clamped value does not matter.
+	# s underflows when every a of one half does: when the two halves' maxima
+	# differ by more than exp's range, or a mask differs between them. The
+	# clamped v still gives the right limit in -v * v_ref / Δv, so only log(v)
+	# and y need their true values, which logsumexp gives without
+	# underflowing. A row masked to -inf throughout has no true value and
+	# keeps the clamped one. The logsumexp runs only when some sum underflowed.
 	tiny = torch.finfo(s.dtype).tiny
 	v = s.clamp_min(tiny).reciprocal()
 	v_ref = s_ref.clamp_min(tiny).reciprocal()
-	y = a * v
-	y_ref = a_ref * v_ref
+
+	if bool((s < tiny).any() | (s_ref < tiny).any()):
+		lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
+		lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
+		under = (s < tiny) & torch.isfinite(lse)
+		under_ref = (s_ref < tiny) & torch.isfinite(lse_ref)
+
+		log_v = torch.where(under, -lse, torch.log(v))
+		log_v_ref = torch.where(under_ref, -lse_ref, torch.log(v_ref))
+		y = torch.where(under, torch.exp(x - c - lse), a * v)
+		y_ref = torch.where(under_ref, torch.exp(x_ref - c - lse_ref),
+			a_ref * v_ref)
+	else:
+		log_v, log_v_ref = torch.log(v), torch.log(v_ref)
+		y = a * v
+		y_ref = a_ref * v_ref
 
 	# Multiplier for x_j -> a_j, with derivative fallback.
 	# m_{x_j -> a_j} = Δa_j / Δx_j
@@ -842,7 +863,7 @@ def _softmax(module, grad_input, grad_output):
 	# Define a few intermediate quantities for the log-ratio multipliers.
 	delta_y = y - y_ref
 	delta_v = v - v_ref
-	delta_log_v = torch.log(v) - torch.log(v_ref)
+	delta_log_v = log_v - log_v_ref
 
 	# Δlog(a_j) is Δx_j, since log(a_j) = x_j - c with the same c on both
 	# sides, so Δlog(y_j) = Δlog(a_j) + Δlog(v) reuses delta_x.
@@ -892,6 +913,126 @@ def _softmax(module, grad_input, grad_output):
 	return (torch.cat([grad_in, grad_in_ref], dim=0),)
 
 
+def _log_softmax(module, grad_input, grad_output):
+	"""An internal function implementing the correction for log-softmax.
+
+	The operation is decomposed as `_softmax` decomposes the softmax, without
+	its last step
+
+		a_i = exp(x_i - c),   s = sum_i a_i,   v = 1 / s,
+		log_softmax(x)_j = (x_j - c) + log(v)
+
+	where c, the larger of the example's and the reference's maxima, is
+	subtracted from both and cancels out of the result. The change in output
+	at j is then exactly the change in x_j plus the change in log(v), and
+	chaining the exact multiplier of each step against the upstream gradient
+	g gives
+
+		grad_j = g_j + m_{x_j -> a_j} * (-v * v_ref) * (dlog(v) / dv)
+			* sum_i g_i
+
+	The two secants fall back where their changes are below 1e-6, to `a_ref`
+	and `1 / v_ref`, as the softmax rule's do. No probability's logarithm is
+	taken, so a logit far below the others cannot underflow to `log(0)`, and
+	log(v) comes from logsumexp where every a of one half underflows.
+	Composing the softmax rule with the rescale rule at a log gives the same
+	multipliers in exact arithmetic, but not once some probabilities round to
+	zero.
+
+	A `dim` of None normalizes over the axis torch's implicit choice picks:
+	the first for a tensor of one or three dimensions, the second otherwise.
+
+
+	Parameters
+	----------
+	module: torch.nn.LogSoftmax
+		The module being corrected, carrying the cached `module.input` and the
+		axis to normalize over as `module.dim`.
+
+	grad_input: tuple of torch.tensor
+		What torch would pass to a full backward hook as the gradient with
+		respect to the module's inputs. Unused.
+
+	grad_output: tuple of torch.tensor
+		The upstream gradient handed to a full backward hook: the gradient of
+		the model output with respect to this module's output.
+
+
+	Returns
+	-------
+	grad_input: tuple of one torch.tensor
+		The replacement gradient with respect to the module's input.
+
+
+	Raises
+	------
+	ValueError
+		If the module normalizes over the batch axis.
+	"""
+
+	dim = module.dim
+	if dim is None:
+		dim = 0 if module.input.ndim in (0, 1, 3) else 1
+	elif dim < 0:
+		dim = module.input.ndim + dim
+
+	if dim == 0:
+		raise ValueError("LogSoftmax over the batch axis is not supported. "
+			"DeepLIFT stacks each example with its reference along that axis, "
+			"so normalizing over it would mix the two.")
+
+	# As in `_softmax`, half precision cannot resolve the differences divided
+	# below or the 1e-6 guards; `_b_hook` casts back.
+	dtype = torch.promote_types(module.input.dtype, torch.float32)
+	x, x_ref = module.input.to(dtype).chunk(2, dim=0)
+
+	c = torch.maximum(
+		x.max(dim=dim, keepdim=True).values,
+		x_ref.max(dim=dim, keepdim=True).values,
+	)
+
+	a = torch.exp(x - c)
+	a_ref = torch.exp(x_ref - c)
+
+	tiny = torch.finfo(dtype).tiny
+	s = a.sum(dim=dim, keepdim=True)
+	s_ref = a_ref.sum(dim=dim, keepdim=True)
+	v = s.clamp_min(tiny).reciprocal()
+	v_ref = s_ref.clamp_min(tiny).reciprocal()
+
+	# When the two halves' maxima differ by more than exp's range, every a of
+	# one half underflows and its clamped v is wrong. The clamped v still
+	# gives the right limit in -v * v_ref / delta_v, so only log(v) needs its
+	# true value, which logsumexp gives without underflowing. A row masked
+	# to -inf throughout has no true value and keeps the clamped one. The
+	# logsumexp runs only when some sum underflowed.
+	if bool((s < tiny).any() | (s_ref < tiny).any()):
+		lse = torch.logsumexp(x - c, dim=dim, keepdim=True)
+		lse_ref = torch.logsumexp(x_ref - c, dim=dim, keepdim=True)
+		log_v = torch.where((s < tiny) & torch.isfinite(lse), -lse,
+			torch.log(v))
+		log_v_ref = torch.where((s_ref < tiny) & torch.isfinite(lse_ref),
+			-lse_ref, torch.log(v_ref))
+	else:
+		log_v, log_v_ref = torch.log(v), torch.log(v_ref)
+
+	delta_x = x - x_ref
+	mult_x_to_a = torch.where(delta_x.abs() > 1e-6, (a - a_ref) / delta_x,
+		a_ref)
+
+	delta_v = v - v_ref
+	mult_v_to_log_v = torch.where(delta_v.abs() > 1e-6,
+		(log_v - log_v_ref) / delta_v, v_ref.reciprocal())
+
+	# The multiplier from x_j through a_j, s and v to log(v), which every
+	# output shares.
+	shared = mult_x_to_a * (-v * v_ref) * mult_v_to_log_v
+
+	grad = torch.cat([g + shared * g.sum(dim=dim, keepdim=True)
+		for g in grad_output[0].to(dtype).chunk(2, dim=0)])
+	return (grad,)
+
+
 def _gauss_legendre(n_points):
 	"""Return Gauss-Legendre nodes and weights mapped from [-1, 1] to [0, 1].
 
@@ -933,6 +1074,7 @@ _glu._reads = ("input",)
 _layernorm._reads = ("input",)
 _rmsnorm._reads = ("input",)
 _softmax._reads = ("input",)
+_log_softmax._reads = ("input",)
 _bilinear._reads = ()
 
 
@@ -984,6 +1126,7 @@ def _build_nonlinear_ops(additional_nonlinear_ops=None):
 		torch.nn.MaxPool1d: _maxpool,
 		torch.nn.MaxPool2d: _maxpool,
 		torch.nn.Softmax: _softmax,
+		torch.nn.LogSoftmax: _log_softmax,
 		torch.nn.LayerNorm: _layernorm,
 		torch.nn.RMSNorm: _rmsnorm,
 		BilinearOp: _bilinear,

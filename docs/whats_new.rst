@@ -20,6 +20,13 @@ io
 
 	- The test of a bigWig whose data blocks are out of order in its index expects ``extract_loci`` to read the values written, as figwig does from 0.2.0, where it expected a ``ValueError``. pybigtools 0.2.5 reads other values from that file, so the test compares figwig with the values written alone.
 
+deep_lift_shap
+--------------
+
+	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.LogSoftmax``, which they treated as linear, so attributions through one, as in the negative entropy of a predicted profile, did not sum to the change in output. Thanks @adamyhe!
+
+	- The ``torch.nn.Softmax`` rule sums to the change in output when an example's largest logit and its reference's differ by more than about 88, where every exponent of one of the two underflowed, and it takes ``dim=None``, where it raised a ``TypeError``. Both rules raise a ``ValueError`` when they normalize over the batch axis. Thanks @adamyhe!
+
 Version 1.6.0
 =============
 
