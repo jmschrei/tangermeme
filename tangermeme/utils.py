@@ -840,17 +840,39 @@ def _numba_threads(n_jobs):
 
 	The count is capped by NUMBA_NUM_THREADS, above which numba raises, and
 	the caller's count is restored afterwards, including when the body
-	raises.
+	raises. Torch's CPU thread count is restored as well, and is read before
+	numba.get_num_threads, which can launch numba's pool and change it (see
+	`_torch_threads`).
 	"""
 
 	n_max = numba.config.NUMBA_NUM_THREADS
-	previous = numba.get_num_threads()
-	numba.set_num_threads(n_max if n_jobs == -1 else max(1, min(int(n_jobs),
-		n_max)))
+	with _torch_threads():
+		previous = numba.get_num_threads()
+		numba.set_num_threads(n_max if n_jobs == -1 else max(1,
+			min(int(n_jobs), n_max)))
+		try:
+			yield
+		finally:
+			numba.set_num_threads(previous)
+
+
+@contextlib.contextmanager
+def _torch_threads():
+	"""Restore torch's CPU thread count after a parallel numba kernel.
+
+	Under numba's OpenMP threading layer, the first call of a process to a
+	parallel kernel, numba.get_num_threads or numba.set_num_threads launches
+	numba's pool, which calls omp_set_num_threads(NUMBA_NUM_THREADS) on the
+	libgomp that torch shares and so sets torch's thread count to
+	NUMBA_NUM_THREADS, by default the CPU count. The count must be read
+	before any of those calls.
+	"""
+
+	previous = torch.get_num_threads()
 	try:
 		yield
 	finally:
-		numba.set_num_threads(previous)
+		torch.set_num_threads(previous)
 
 
 # The rows each thread of the parallel one-hot kernel takes at a time. A call

@@ -13,6 +13,7 @@ import torch
 from tqdm import tqdm
 
 from ..utils import _cast_as_tensor
+from ..utils import _torch_threads
 from ..utils import one_hot_encode
 from ..utils import PackedSequence
 from ..utils import reverse_complement as rc
@@ -262,7 +263,8 @@ def beam_substitution(
 				input_idxs = torch.where(input_mask_ == True)[0].numpy()
 
 				X_ = Xb.float().repeat(input_idxs.shape[0], 1, 1).numpy(force=True)
-				_fast_tile_substitute(X_, motif_ohe, input_idxs)
+				with _torch_threads():
+					_fast_tile_substitute(X_, motif_ohe, input_idxs)
 				X_ = torch.from_numpy(X_).to(X.dtype)
 
 				y_hat = predict(model, X_, args=args, batch_size=batch_size,

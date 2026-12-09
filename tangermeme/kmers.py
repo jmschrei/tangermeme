@@ -12,6 +12,7 @@ from numba import njit, prange
 import numba
 
 from .utils import _chunk_rows
+from .utils import _torch_threads
 from .utils import PackedSequence
 
 key_type = numba.types.int64
@@ -278,8 +279,10 @@ def gapped_kmers(
 		X_scores[i, :, 1] = X_idxs[i, score_idxs]
 		X_scores[i, :, 2] = scores[i, score_idxs]
 
-	gkmers, gkmer_scores = _fast_extract_gkmers(X_scores, min_k=min_k, max_k=max_k, 
-		max_gap=max_gap, max_len=max_len, max_entries=max_gkmers)
+	with _torch_threads():
+		gkmers, gkmer_scores = _fast_extract_gkmers(X_scores, min_k=min_k,
+			max_k=max_k, max_gap=max_gap, max_len=max_len,
+			max_entries=max_gkmers)
 	
 	row_idxs = numpy.repeat(range(gkmers.shape[0]), gkmers.shape[1])
 	csr_mat = scipy.sparse.csr_matrix((gkmer_scores.flatten(), 

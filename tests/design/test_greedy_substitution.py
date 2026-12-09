@@ -12,6 +12,7 @@ from tangermeme.io import read_meme
 from tangermeme.utils import characters
 from ..toy_models import SumModel
 from ..toy_models import SmallDeepSEA
+from .._threads import torch_threads_after
 from numpy.testing import assert_raises
 from numpy.testing import assert_array_almost_equal
 
@@ -247,3 +248,17 @@ def test_greedy_substitution_packed_alphabet(X, device):
 		alphabet=alphabet, device=device, max_iter=1)
 	assert torch.equal(X_hat.to_one_hot(), X_hat_dense)
 	assert not torch.equal(X_hat_dense, X)
+
+
+def test_greedy_substitution_keeps_torch_threads():
+	# Under numba's OpenMP layer, the pool's launch in the substitution kernel
+	# sets torch's thread count to NUMBA_NUM_THREADS. #137
+	assert torch_threads_after(
+		"from tangermeme.utils import random_one_hot\n"
+		"from tangermeme.design import greedy_substitution\n"
+		"torch.manual_seed(0)\n"
+		"X = random_one_hot((1, 4, 100), random_state=0)\n"
+		"model = torch.nn.Sequential(torch.nn.Flatten(), "
+		"torch.nn.Linear(400, 1))\n"
+		"greedy_substitution(model, X, [[5.0]], ['ACGTAC', 'GGGG'], "
+		"max_iter=1, device='cpu')\n") == 1

@@ -26,6 +26,7 @@ from tangermeme.ersatz import _fast_shuffle_packed
 
 from tangermeme.utils import TangermemeWarning
 from ._packed import assert_packed_equal
+from ._threads import torch_threads_after
 
 from numpy.testing import assert_raises
 from numpy.testing import assert_array_almost_equal
@@ -1795,3 +1796,13 @@ def test_local_dinucleotide_shuffle_packed_verbose_bins():
 	n_warnings = count(X)
 	assert n_warnings == 20
 	assert count(PackedSequence.from_one_hot(X)) == n_warnings
+
+
+def test_dinucleotide_shuffle_n_jobs_keeps_torch_threads():
+	# Under numba's OpenMP layer, the pool's launch sets torch's thread count
+	# to NUMBA_NUM_THREADS. #137
+	assert torch_threads_after(
+		"from tangermeme.utils import random_one_hot\n"
+		"from tangermeme.ersatz import dinucleotide_shuffle\n"
+		"X = random_one_hot((64, 4, 1000), random_state=0)\n"
+		"dinucleotide_shuffle(X, n=20, n_jobs=2, random_state=0)\n") == 1

@@ -12,6 +12,8 @@ import torch
 import pandas
 import pytest
 
+from ._threads import torch_threads_after
+
 
 from tangermeme.utils import _validate_input
 from tangermeme.utils import validate_input
@@ -1418,6 +1420,21 @@ def test_numba_threads():
 		assert numba.get_num_threads() == numba.config.NUMBA_NUM_THREADS
 
 	assert numba.get_num_threads() == previous
+
+
+def test_numba_threads_keeps_torch_threads():
+	# Under numba's OpenMP layer, the pool's launch sets torch's thread count
+	# to NUMBA_NUM_THREADS. #137
+	assert torch_threads_after(
+		"from tangermeme.utils import _numba_threads\n"
+		"with _numba_threads(2):\n"
+		"\tpass\n") == 1
+
+
+def test_one_hot_encode_n_jobs_keeps_torch_threads():
+	assert torch_threads_after(
+		"from tangermeme.utils import one_hot_encode\n"
+		"one_hot_encode('ACGT' * 2 ** 18, n_jobs=2)\n") == 1
 
 
 def _fasta_record(sequence, width):
