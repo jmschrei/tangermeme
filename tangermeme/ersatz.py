@@ -980,6 +980,14 @@ def dinucleotide_shuffle(
 	first and last nucleotides) the greedy algorithm does not need to
 	check at each step to make sure there is still a path.
 
+	The shuffles do not cover every sequence with the same dinucleotide
+	counts. The last transition out of each character is kept from the
+	original sequence and the others are permuted, so the shuffles are the
+	sequences with the same first character, dinucleotide counts and last
+	transition out of each character as the original. That can be a small
+	fraction of all of them: ACCCACGATGATG has 27 dinucleotide shuffles that
+	start with A, and 9 of those are drawn.
+
 	This function has been adapted to work on PyTorch tensors instead of
 	numpy arrays. Code has been adapted from
 	https://github.com/kundajelab/deeplift/blob/master/deeplift/dinuc_shuffle.py

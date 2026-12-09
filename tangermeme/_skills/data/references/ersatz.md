@@ -13,7 +13,7 @@ even at `k=1`.
 | `delete(X, start, end)` | `(n, A, L - (end - start))` | half-open |
 | `randomize(X, start, end, probs=[[.25]*4], n=1, random_state=None)` | `(n, k, A, L)` | `probs` 2-D, rows summing to 1 within 1e-6 (on 1.5.0 and earlier a Python list was cast to float32 and rejected) |
 | `shuffle(X, start=0, end=-1, n=1, random_state=None)` | `(n, k, A, L)` | `random_state` int or `RandomState` |
-| `dinucleotide_shuffle(X, start=0, end=-1, n=20, random_state=None, allow_N=False, n_jobs=1, return_packed=False)` | `(n, k, A, L)` int8 | `random_state` int or one int per sequence, never a `RandomState`; keeps the first and last base; raises on a region with one Eulerian path (homopolymer) when `n > 1` |
+| `dinucleotide_shuffle(X, start=0, end=-1, n=20, random_state=None, allow_N=False, n_jobs=1, return_packed=False)` | `(n, k, A, L)` int8 | `random_state` int or one int per sequence, never a `RandomState`; keeps the first and last base, and the last transition out of each character, so it draws from a subset of all dinucleotide shuffles (9 of 27 for `ACCCACGATGATG`, #27); raises on a region with one Eulerian path (homopolymer) when `n > 1` |
 | `local_dinucleotide_shuffle(X, n=20, bin_size=1024, min_bin_size=512, random_state=None)` | `(n, k, A, L)` | raises when `length <= bin_size` |
 
 Motifs are strings or one-hot tensors. `random_one_hot((n, A, L), probs=, random_state=)`
