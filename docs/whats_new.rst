@@ -9,6 +9,11 @@ Release History
 Unreleased
 ==========
 
+match
+-----
+
+	- ``extract_matching_loci`` with a ``bigwig`` and ``in_window`` equal to ``out_window`` filters each window by the signal summed over its bases. It summed an empty slice instead, so every window had a signal of 0, and the filter kept every window when the threshold was 0 or more and dropped every window when it was negative. Windows with ``in_window`` larger than ``out_window`` are filtered as before. Thanks @rpinho!
+
 io
 --
 
@@ -19,6 +24,18 @@ io
 	- tangermeme requires figwig 0.3.2 or later, the first release with ``FigWigReader(path, tracks=...)`` and ``read(absent="zero")``.
 
 	- The test of a bigWig whose data blocks are out of order in its index expects ``extract_loci`` to read the values written, as figwig does from 0.2.0, where it expected a ``ValueError``. pybigtools 0.2.5 reads other values from that file, so the test compares figwig with the values written alone.
+
+deep_lift_shap
+--------------
+
+	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.LogSoftmax``, which they treated as linear, so attributions through one, as in the negative entropy of a predicted profile, did not sum to the change in output. Thanks @adamyhe!
+
+	- The ``torch.nn.Softmax`` rule sums to the change in output when an example's largest logit and its reference's differ by more than about 88, where every exponent of one of the two underflowed, and it takes ``dim=None``, where it raised a ``TypeError``. Both rules raise a ``ValueError`` when they normalize over the batch axis. Thanks @adamyhe!
+
+utils
+-----
+
+	- ``unchunk`` with ``overlap`` above 0 returns the whole sequence when it gave a single chunk, where it trimmed ``overlap // 2`` positions from the left and the rest of ``overlap`` from the right and returned ``size - overlap`` positions. Sequences that gave two or more chunks, and any ``overlap`` of 0, were already reconstructed in full. Thanks @rpinho!
 
 Version 1.6.0
 =============

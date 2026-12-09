@@ -950,6 +950,24 @@ def test_unchunk():
 	assert_array_almost_equal(X1[0], X0[0][:, :40])
 
 
+def test_unchunk_single_chunk():
+	# a lone chunk has no neighbor to overlap with, so nothing is trimmed
+	lengths = [23, 30, 44]
+	X0 = [torch.randn(4, length) for length in lengths]
+
+	for overlap in 1, 2, 6:
+		X = chunk(X0[:2], size=23, overlap=overlap)
+		X1 = unchunk(X, lengths[:2], overlap=overlap)
+		assert X1[0].shape == (4, 23)
+		assert_array_almost_equal(X1[0], X0[0])
+
+	X = chunk(X0, size=23, overlap=6)
+	X1 = unchunk(X, lengths, overlap=6)
+	assert_array_almost_equal(X1[0], X0[0])
+	assert_array_almost_equal(X1[1], X0[1][:, :23])
+	assert_array_almost_equal(X1[2], X0[2][:, :40])
+
+
 def test_unchunk_raises():
 	lengths = [50, 67]
 	X0 = [torch.randn(4, lengths[0]), torch.randn(4, lengths[1])]

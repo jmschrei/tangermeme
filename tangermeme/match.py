@@ -303,7 +303,6 @@ def _extract_and_filter_chrom(fasta, chrom, in_window, out_window,
 	if bigwig is not None:
 		assert(in_window >= out_window), "out_window cannot be larger than in_window."
 		left_flank = (in_window - out_window) // 2
-		right_flank = (in_window - out_window + 1) // 2
 
 		reader = figwig.BigWigReader(bigwig)
 		if chrom not in reader.chrom_sizes:
@@ -318,7 +317,7 @@ def _extract_and_filter_chrom(fasta, chrom, in_window, out_window,
 				missing=numpy.nan)[0].astype(numpy.float64)
 
 		values = values.reshape(-1, in_window)
-		values = values[:, left_flank:-right_flank]
+		values = values[:, left_flank:left_flank + out_window]
 		values = numpy.nansum(values, axis=-1)
 
 		idxs = idxs & (values <= signal_threshold)

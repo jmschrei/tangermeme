@@ -45,7 +45,7 @@ RULED = {
 	torch.nn.ELU, torch.nn.LeakyReLU, torch.nn.Sigmoid, torch.nn.Tanh,
 	torch.nn.Softplus, torch.nn.Softshrink, torch.nn.LogSigmoid,
 	torch.nn.PReLU, torch.nn.MaxPool1d, torch.nn.MaxPool2d, torch.nn.Softmax,
-	torch.nn.LayerNorm, torch.nn.RMSNorm, BilinearOp,
+	torch.nn.LogSoftmax, torch.nn.LayerNorm, torch.nn.RMSNorm, BilinearOp,
 }
 
 LINEAR = {
