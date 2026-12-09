@@ -203,6 +203,54 @@ def count_annotations(
 	return y
 
 
+@numba.njit(cache=True)
+def _pairwise_annotations(X, n_examples, unique, symmetric, y):
+	n = X.shape[0]
+	offsets = numpy.zeros(n_examples + 1, dtype=numpy.int64)
+	for i in range(n):
+		offsets[X[i, 0] + 1] += 1
+	for e in range(n_examples):
+		offsets[e + 1] += offsets[e]
+
+	ann = numpy.empty(n, dtype=numpy.int64)
+	for i in range(n):
+		ex = X[i, 0]
+		pos = offsets[ex]
+		ann[pos] = X[i, 1]
+		offsets[ex] = pos + 1
+
+	s = 0
+	for e in range(n_examples):
+		t = offsets[e]
+		if t - s >= 2:
+			if unique:
+				ann[s:t].sort()
+				w = s + 1
+				prev = ann[s]
+				for r in range(s + 1, t):
+					v = ann[r]
+					if v != prev:
+						ann[w] = v
+						w += 1
+						prev = v
+				for i in range(s, w - 1):
+					idx0 = ann[i]
+					for j in range(i + 1, w):
+						idx1 = ann[j]
+						y[idx0, idx1] += 1
+						if symmetric:
+							y[idx1, idx0] += 1
+			else:
+				for i in range(s, t - 1):
+					idx0 = ann[i]
+					for j in range(i + 1, t):
+						idx1 = ann[j]
+						y[idx0, idx1] += 1
+						if symmetric and idx0 != idx1:
+							y[idx1, idx0] += 1
+		s = t
+
+
 def pairwise_annotations(
 	X: torch.Tensor | pandas.DataFrame,
 	dtype: torch.dtype = torch.int64,
@@ -271,7 +319,11 @@ def pairwise_annotations(
 
 	_validate_input(X, 'X', shape=(-1, 2), min_value=0)
 
+	X[0, 0].__index__()
+	X = X.to(dtype=torch.int64)
 	n_examples, n_annotations = X.max(dim=0).values + 1
+	if n_examples <= 0 or n_annotations <= 0:
+		raise IndexError("index out of range")
 
 	if shape is not None:
 		if n_annotations > shape:
@@ -281,22 +333,16 @@ def pairwise_annotations(
 		
 		n_annotations = shape
 
-	example_annotations = [[] for i in range(n_examples)]
-	for example_idx, annotation_idx in X:
-		example_annotations[example_idx].append(annotation_idx)
+	n_examples = int(n_examples)
+	X_np = numpy.ascontiguousarray(X.detach().cpu().numpy())
+
+	if dtype == torch.float16:
+		y = torch.zeros(n_annotations, n_annotations, dtype=torch.float32).numpy()
+		_pairwise_annotations(X_np, n_examples, bool(unique), bool(symmetric), y)
+		return torch.from_numpy(numpy.minimum(y, 2048.0).astype(numpy.float16))
 
 	y = torch.zeros(n_annotations, n_annotations, dtype=dtype).numpy()
-	for annotations in example_annotations:
-		if unique:
-			annotations = numpy.unique(annotations)
-		
-		for i, idx0 in enumerate(annotations[:-1]):
-			for j, idx1 in enumerate(annotations[i+1:]):
-				y[idx0, idx1] += 1
-
-				if symmetric and idx0 != idx1:
-					y[idx1, idx0] += 1
-
+	_pairwise_annotations(X_np, n_examples, bool(unique), bool(symmetric), y)
 	return torch.from_numpy(y)
 
 
@@ -315,6 +361,59 @@ def _check_spacing(d, start0, end0, start1, end1):
 			"overlapping spans produce a negative distance; got the pair "
 			f"[{start0}, {end0}) and [{start1}, {end1}), which overlap by "
 			f"{-d}. Drop or merge overlapping annotations before calling.")
+
+
+@numba.njit(cache=True)
+def _pairwise_annotations_spacing(X, n_examples, max_distance, symmetric, y):
+	n = X.shape[0]
+	offsets = numpy.zeros(n_examples + 1, dtype=numpy.int64)
+	for i in range(n):
+		offsets[X[i, 0] + 1] += 1
+	for e in range(n_examples):
+		offsets[e + 1] += offsets[e]
+
+	ann = numpy.empty(n, dtype=numpy.int64)
+	starts = numpy.empty(n, dtype=numpy.int64)
+	ends = numpy.empty(n, dtype=numpy.int64)
+	for i in range(n):
+		ex = X[i, 0]
+		pos = offsets[ex]
+		ann[pos] = X[i, 1]
+		starts[pos] = X[i, 2]
+		ends[pos] = X[i, 3]
+		offsets[ex] = pos + 1
+
+	s = 0
+	for e in range(n_examples):
+		t = offsets[e]
+		for i in range(s, t - 1):
+			idx0 = ann[i]
+			start0 = starts[i]
+			end0 = ends[i]
+			for j in range(i + 1, t):
+				idx1 = ann[j]
+				start1 = starts[j]
+				end1 = ends[j]
+				if start0 < start1:
+					d = start1 - end0
+					if d >= max_distance:
+						continue
+					if d < 0:
+						return d, start0, end0, start1, end1
+					y[idx0, idx1, d] += 1
+					if symmetric and idx0 != idx1:
+						y[idx1, idx0, d] += 1
+				else:
+					d = start0 - end1
+					if d >= max_distance:
+						continue
+					if d < 0:
+						return d, start1, end1, start0, end0
+					y[idx1, idx0, d] += 1
+					if symmetric and idx0 != idx1:
+						y[idx0, idx1, d] += 1
+		s = t
+	return 0, 0, 0, 0, 0
 
 
 def pairwise_annotations_spacing(
@@ -410,7 +509,11 @@ def pairwise_annotations_spacing(
 
 	_validate_input(X, 'X', shape=(-1, 4), min_value=0)
 
+	X[0, 0].__index__()
+	X = X.to(dtype=torch.int64)
 	n_examples, n_annotations = X.max(dim=0).values[:2] + 1
+	if n_examples <= 0 or n_annotations <= 0:
+		raise IndexError("index out of range")
 
 	if shape is not None:
 		if n_annotations > shape:
@@ -420,38 +523,20 @@ def pairwise_annotations_spacing(
 		
 		n_annotations = shape
 
+	n_examples = int(n_examples)
+	X_np = numpy.ascontiguousarray(X.detach().cpu().numpy())
 
-	example_annotations = [[] for i in range(n_examples)]
+	if dtype == torch.float16:
+		y = torch.zeros(n_annotations, n_annotations, max_distance,
+			dtype=torch.float32).numpy()
+		d, s0, e0, s1, e1 = _pairwise_annotations_spacing(X_np, n_examples,
+			y.shape[2], bool(symmetric), y)
+		_check_spacing(d, s0, e0, s1, e1)
+		return torch.from_numpy(numpy.minimum(y, 2048.0).astype(numpy.float16))
 
-	y = torch.zeros(n_annotations, n_annotations, max_distance, 
+	y = torch.zeros(n_annotations, n_annotations, max_distance,
 		dtype=dtype).numpy()
-
-	for example_idx, annotation_idx, start, end in X:
-		example_annotations[example_idx].append((annotation_idx, start, end))
-
-	for annotations in example_annotations:
-		for i, (idx0, start0, end0) in enumerate(annotations[:-1]):
-			for j, (idx1, start1, end1) in enumerate(annotations[i+1:]):
-				if start0 < start1:
-					d = start1 - end0
-					if d >= max_distance:
-						continue
-
-					_check_spacing(d, start0, end0, start1, end1)
-
-					y[idx0, idx1, d] += 1
-					if symmetric and idx0 != idx1:
-						y[idx1, idx0, d] += 1
-
-				else:
-					d = start0 - end1
-					if d >= max_distance:
-						continue
-
-					_check_spacing(d, start1, end1, start0, end0)
-
-					y[idx1, idx0, d] += 1
-					if symmetric and idx0 != idx1:
-						y[idx0, idx1, d] += 1
-
+	d, s0, e0, s1, e1 = _pairwise_annotations_spacing(X_np, n_examples,
+		y.shape[2], bool(symmetric), y)
+	_check_spacing(d, s0, e0, s1, e1)
 	return torch.from_numpy(y)
