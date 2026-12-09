@@ -46,6 +46,13 @@ utils
 
 	- Parallel numba kernels leave torch's CPU thread count as it was. Under numba's OpenMP threading layer, which numba uses where TBB is not installed, the first parallel numba call of a process set ``torch.get_num_threads()`` to ``NUMBA_NUM_THREADS``, by default the CPU count, overriding ``torch.set_num_threads`` and ``OMP_NUM_THREADS``, so torch's CPU work afterwards ran one thread per CPU. The calls that did so were ``one_hot_encode`` and ``dinucleotide_shuffle`` with ``n_jobs`` above 1, ``extract_loci`` at its default ``n_jobs`` on more than 64 loci, ``greedy_substitution``, ``beam_substitution``, ``gapped_kmers`` and ``annotate_seqlets``. Thanks @ramirc0!
 
+Documentation
+-------------
+
+	- The ``dinucleotide_shuffle`` docstring says which sequences it draws from: those with the original's first character, dinucleotide counts and last transition out of each character, which is a subset of all dinucleotide shuffles. ``ACCCACGATGATG`` has 27 shuffles that start with A, and 9 of them are drawn. It said transitions were selected uniformly, which read as covering all of them. The shuffles themselves are unchanged (#27). Thanks @d-laub!
+
+	- The README lists log-softmax among the operations ``deep_lift_shap`` has a rule for.
+
 Version 1.6.0
 =============
 
