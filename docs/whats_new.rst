@@ -9,6 +9,11 @@ Release History
 Unreleased
 ==========
 
+match
+-----
+
+	- ``extract_matching_loci`` with a ``bigwig`` and ``in_window`` equal to ``out_window`` filters each window by the signal summed over its bases. It summed an empty slice instead, so every window had a signal of 0, and the filter kept every window when the threshold was 0 or more and dropped every window when it was negative. Windows with ``in_window`` larger than ``out_window`` are filtered as before. Thanks @rpinho!
+
 io
 --
 
