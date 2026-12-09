@@ -16,6 +16,8 @@ from tangermeme.utils import PackedSequence
 from tangermeme.kmers import kmers
 from tangermeme.kmers import gapped_kmers
 
+from ._threads import torch_threads_after
+
 from numpy.testing import assert_raises
 from numpy.testing import assert_array_almost_equal
 
@@ -229,3 +231,11 @@ def test_kmers_packed_chunks(chunk, monkeypatch):
 	assert torch.equal(kmers(X_packed, 2, scores=scores), kmers(X, 2,
 		scores=scores))
 
+
+def test_gapped_kmers_keeps_torch_threads():
+	# Under numba's OpenMP layer, the pool's launch sets torch's thread count
+	# to NUMBA_NUM_THREADS. #137
+	assert torch_threads_after(
+		"from tangermeme.utils import random_one_hot\n"
+		"from tangermeme.kmers import gapped_kmers\n"
+		"gapped_kmers(random_one_hot((8, 4, 100), random_state=0))\n") == 1

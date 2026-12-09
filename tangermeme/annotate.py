@@ -13,6 +13,7 @@ import pandas
 from .io import read_meme
 from .utils import _check_one_batch_axis
 from .utils import _position_one_hot
+from .utils import _torch_threads
 from .utils import _validate_input
 from .utils import PackedSequence
 
@@ -100,8 +101,9 @@ def annotate_seqlets(
 	if n_jobs != -1:
 		n_jobs = min(int(n_jobs), numba.config.NUMBA_NUM_THREADS)
 
-	p_values, _, _, _, _, idxs = tomtom(X_seqlets, motif_pwms, 
-		n_nearest=n_nearest, n_jobs=n_jobs, **kwargs)
+	with _torch_threads():
+		p_values, _, _, _, _, idxs = tomtom(X_seqlets, motif_pwms,
+			n_nearest=n_nearest, n_jobs=n_jobs, **kwargs)
 
 	return torch.from_numpy(idxs).type(torch.int32), torch.from_numpy(p_values)
 

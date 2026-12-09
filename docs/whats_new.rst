@@ -44,6 +44,8 @@ utils
 
 	- ``unchunk`` with ``overlap`` above 0 returns the whole sequence when it gave a single chunk, where it trimmed ``overlap // 2`` positions from the left and the rest of ``overlap`` from the right and returned ``size - overlap`` positions. Sequences that gave two or more chunks, and any ``overlap`` of 0, were already reconstructed in full. Thanks @rpinho!
 
+	- Parallel numba kernels leave torch's CPU thread count as it was. Under numba's OpenMP threading layer, which numba uses where TBB is not installed, the first parallel numba call of a process set ``torch.get_num_threads()`` to ``NUMBA_NUM_THREADS``, by default the CPU count, overriding ``torch.set_num_threads`` and ``OMP_NUM_THREADS``, so torch's CPU work afterwards ran one thread per CPU. The calls that did so were ``one_hot_encode`` and ``dinucleotide_shuffle`` with ``n_jobs`` above 1, ``extract_loci`` at its default ``n_jobs`` on more than 64 loci, ``greedy_substitution``, ``beam_substitution``, ``gapped_kmers`` and ``annotate_seqlets``. Thanks @ramirc0!
+
 Version 1.6.0
 =============
 

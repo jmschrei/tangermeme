@@ -38,6 +38,7 @@ from tangermeme.utils import one_hot_encode
 from tangermeme.utils import TangermemeWarning
 
 from .bigwig_writer import write_raw_bigwig
+from ._threads import torch_threads_after
 
 from numpy.testing import assert_raises
 from numpy.testing import assert_array_almost_equal
@@ -4323,3 +4324,13 @@ def test_extract_loci_figwig_held_tracks(fw_paths):
 
 	assert y.shape == (5, 1, 10)
 	assert torch.equal(y, expected)
+
+
+def test_extract_loci_keeps_torch_threads():
+	# The default n_jobs encodes more than 64 loci on threads. #137
+	assert torch_threads_after(
+		"import pandas\n"
+		"from tangermeme.io import extract_loci\n"
+		"loci = pandas.DataFrame({'chrom': ['chr1'] * 100, "
+		"'start': range(100, 200), 'end': range(110, 210)})\n"
+		"extract_loci(loci, 'tests/data/test.fa', in_window=20)\n") == 1

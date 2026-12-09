@@ -24,6 +24,8 @@ from tangermeme.annotate import pairwise_annotations_spacing
 
 from tangermeme.io import read_meme
 
+from ._threads import torch_threads_after
+
 
 @pytest.fixture
 def annotations():
@@ -443,6 +445,19 @@ def test_annotate_seqlets_few_threads():
 
 	assert result.returncode == 0, result.stderr[-2000:]
 	assert result.stdout.strip() == "(2, 1)"
+
+
+def test_annotate_seqlets_keeps_torch_threads():
+	# memelite's tomtom sets numba's thread count, which launches numba's
+	# pool and, under its OpenMP layer, sets torch's thread count to
+	# NUMBA_NUM_THREADS. #137
+	assert torch_threads_after(
+		"import pandas\n"
+		"from tangermeme.annotate import annotate_seqlets\n"
+		"X = torch.load('tests/data/X_gata.torch')\n"
+		"seqlets = pandas.DataFrame({'example_idx': [0, 1], 'start': [1040, "
+		"1030], 'end': [1060, 1050]})\n"
+		"annotate_seqlets(X, seqlets, 'tests/data/test.meme')\n") == 1
 
 
 def test_annotate_seqlets_packed(X, gata_seqlets):
