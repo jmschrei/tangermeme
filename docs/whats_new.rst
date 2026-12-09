@@ -9,6 +9,13 @@ Release History
 Unreleased
 ==========
 
+annotate
+--------
+
+	- ``pairwise_annotations`` and ``pairwise_annotations_spacing`` group rows by example and count pairs in numba kernels, where they looped over ``X`` in Python. On 50,000 rows across 10,000 examples and 400 annotations, ``pairwise_annotations`` takes 1.9 ms against 221 ms with ``unique=True`` and 0.39 ms against 353 ms with ``unique=False``, and ``pairwise_annotations_spacing`` takes 0.92 ms against 782 ms. Outputs are unchanged. The first call after an install compiles the kernels, which takes under a second, and numba caches them on disk. Thanks @rpinho!
+
+	- Both functions take uint8 and int8 ``X`` with an index at the dtype's maximum, where adding one to that maximum wrapped and they raised an error or returned an empty matrix. In ``pairwise_annotations_spacing``, distances between uint8 spans wrapped too: overlapping spans returned counts instead of raising a ``ValueError``, and with ``max_distance`` above 255 pairs within range were dropped. ``pairwise_annotations`` with ``unique=True`` also takes ``X`` on a CUDA device, where it raised a ``TypeError``. Thanks @rpinho!
+
 match
 -----
 
