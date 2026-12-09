@@ -6,45 +6,49 @@ Release History
 ===============
 
 
-Unreleased
-==========
-
-annotate
---------
-
-	- ``pairwise_annotations`` and ``pairwise_annotations_spacing`` group rows by example and count pairs in numba kernels, where they looped over ``X`` in Python. On 50,000 rows across 10,000 examples and 400 annotations, ``pairwise_annotations`` takes 1.9 ms against 221 ms with ``unique=True`` and 0.39 ms against 353 ms with ``unique=False``, and ``pairwise_annotations_spacing`` takes 0.92 ms against 782 ms. Outputs are unchanged. The first call after an install compiles the kernels, which takes under a second, and numba caches them on disk. Thanks @rpinho!
-
-	- Both functions take uint8 and int8 ``X`` with an index at the dtype's maximum, where adding one to that maximum wrapped and they raised an error or returned an empty matrix. In ``pairwise_annotations_spacing``, distances between uint8 spans wrapped too: overlapping spans returned counts instead of raising a ``ValueError``, and with ``max_distance`` above 255 pairs within range were dropped. ``pairwise_annotations`` with ``unique=True`` also takes ``X`` on a CUDA device, where it raised a ``TypeError``. Thanks @rpinho!
-
-match
------
-
-	- ``extract_matching_loci`` with a ``bigwig`` and ``in_window`` equal to ``out_window`` filters each window by the signal summed over its bases. It summed an empty slice instead, so every window had a signal of 0, and the filter kept every window when the threshold was 0 or more and dropped every window when it was negative. Windows with ``in_window`` larger than ``out_window`` are filtered as before. Thanks @rpinho!
+Version 1.7.0
+=============
 
 io
 --
 
-	- ``extract_loci`` takes figwig files (``.fw``) in ``signals`` and ``in_signals``, as paths or as ``figwig.FigWigReader`` objects, each giving a channel per track. A reader opened with ``figwig.FigWigReader(path, tracks=[...])`` gives the tracks it holds, in its order, so a few tracks of a file of many are read without the rest. A file of many tracks had to be converted to a bigWig per track first. A path is told to be a figwig file by its first bytes, and a locus on a chromosome the file does not have is zero with a ``TangermemeWarning``, as for a bigWig.
+	- ``extract_loci`` takes figwig files (``.fw``) in ``signals`` and ``in_signals``, as paths or as ``figwig.FigWigReader`` objects, with a channel per track; a reader opened with ``tracks=[...]`` gives only those tracks. ``target_idx`` indexes the channels of the returned signals, so with a figwig file it counts tracks.
 
-	- ``target_idx`` indexes the channels of the returned signals, which is the index into ``signals`` when every signal gives one channel, as every signal did before. With a figwig file in ``signals``, it counts the file's tracks.
-
-	- tangermeme requires figwig 0.3.2 or later, the first release with ``FigWigReader(path, tracks=...)`` and ``read(absent="zero")``.
-
-	- The test of a bigWig whose data blocks are out of order in its index expects ``extract_loci`` to read the values written, as figwig does from 0.2.0, where it expected a ``ValueError``. pybigtools 0.2.5 reads other values from that file, so the test compares figwig with the values written alone.
+	- tangermeme requires figwig 0.3.2 or later.
 
 deep_lift_shap
 --------------
 
-	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.LogSoftmax``, which they treated as linear, so attributions through one, as in the negative entropy of a predicted profile, did not sum to the change in output. Thanks @adamyhe!
+	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.LogSoftmax``, which they treated as linear, so attributions through one did not sum to the change in output. Thanks @adamyhe!
 
-	- The ``torch.nn.Softmax`` rule sums to the change in output when an example's largest logit and its reference's differ by more than about 88, where every exponent of one of the two underflowed, and it takes ``dim=None``, where it raised a ``TypeError``. Both rules raise a ``ValueError`` when they normalize over the batch axis. Thanks @adamyhe!
+	- The ``torch.nn.Softmax`` rule sums to the change in output when the largest logits of an example and its reference differ by more than about 88, and takes ``dim=None``, where it raised a ``TypeError``. Both softmax rules raise a ``ValueError`` when they normalize over the batch axis. Thanks @adamyhe!
+
+annotate
+--------
+
+	- ``pairwise_annotations`` and ``pairwise_annotations_spacing`` count pairs in numba kernels instead of Python loops, 116x to 905x faster on 50,000 annotations across 10,000 examples, with unchanged outputs. Thanks @rpinho!
+
+	- Both functions take uint8 and int8 ``X`` with an index at the dtype's maximum, where they raised an error or returned an empty matrix; ``pairwise_annotations_spacing`` no longer wraps uint8 distances, which hid overlapping spans and dropped pairs beyond 255; and ``pairwise_annotations(unique=True)`` takes ``X`` on a CUDA device, where it raised a ``TypeError``. Thanks @rpinho!
+
+match
+-----
+
+	- ``extract_matching_loci`` with a ``bigwig`` and ``in_window`` equal to ``out_window`` filters on the signal in each window. It summed an empty slice, so the filter kept every window or dropped every window. Thanks @rpinho!
 
 utils
 -----
 
-	- ``unchunk`` with ``overlap`` above 0 returns the whole sequence when it gave a single chunk, where it trimmed ``overlap // 2`` positions from the left and the rest of ``overlap`` from the right and returned ``size - overlap`` positions. Sequences that gave two or more chunks, and any ``overlap`` of 0, were already reconstructed in full. Thanks @rpinho!
+	- ``unchunk`` returns the whole sequence for a sequence that gave a single chunk with ``overlap`` above 0, where it dropped ``overlap`` positions. Thanks @rpinho!
 
-	- Parallel numba kernels leave torch's CPU thread count as it was. Under numba's OpenMP threading layer, which numba uses where TBB is not installed, the first parallel numba call of a process set ``torch.get_num_threads()`` to ``NUMBA_NUM_THREADS``, by default the CPU count, overriding ``torch.set_num_threads`` and ``OMP_NUM_THREADS``, so torch's CPU work afterwards ran one thread per CPU. The calls that did so were ``one_hot_encode`` and ``dinucleotide_shuffle`` with ``n_jobs`` above 1, ``extract_loci`` at its default ``n_jobs`` on more than 64 loci, ``greedy_substitution``, ``beam_substitution``, ``gapped_kmers`` and ``annotate_seqlets``. Thanks @ramirc0!
+	- Parallel numba kernels leave torch's CPU thread count as it was. Under numba's OpenMP threading layer, used where TBB is not installed, the first parallel call of a process set it to ``NUMBA_NUM_THREADS``, by default the CPU count. The calls were ``one_hot_encode``, ``dinucleotide_shuffle`` and ``extract_loci`` with ``n_jobs`` above 1 (``extract_loci`` by default), ``greedy_substitution``, ``beam_substitution``, ``gapped_kmers`` and ``annotate_seqlets`` (#137). Thanks @ramirc0!
+
+Documentation
+-------------
+
+	- The ``dinucleotide_shuffle`` docstring says which sequences it draws from: those with the original's first character, dinucleotide counts and last transition out of each character, a subset of all dinucleotide shuffles (9 of 27 for ``ACCCACGATGATG``). The shuffles are unchanged (#27). Thanks @d-laub!
+
+	- The README lists log-softmax among the operations ``deep_lift_shap`` has a rule for.
+
 
 Documentation
 -------------
