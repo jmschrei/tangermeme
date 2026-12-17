@@ -4836,11 +4836,11 @@ def test_extract_loci_signal_dtype_does_not_modify_inputs(dtype):
 
 
 @pytest.mark.parametrize("dtype", [numpy.uint8, numpy.int16, numpy.uint16,
-	numpy.int32, numpy.uint64, numpy.int64])
+	numpy.int32, numpy.uint64, numpy.int64, numpy.float16])
 def test_extract_loci_signal_dtype_threads(monkeypatch, dtype):
-	# The integer kernel run on several threads, one row per task, stores
-	# and counts what it does on one thread, and leaves torch's thread count
-	# as it was.
+	# The integer and float16 kernels run on several threads, one row per
+	# task, store and count what they do on one thread, and leave torch's
+	# thread count as it was.
 	monkeypatch.setattr(tangermeme.io, "_CAST_ROWS_PER_TASK", 1)
 	loci = pandas.DataFrame({'chrom': ['chr7'] * 9, 'start': numpy.arange(9) *
 		200 + 50, 'end': numpy.arange(9) * 200 + 90})
@@ -4867,3 +4867,71 @@ def test_extract_loci_signal_dtype_threads(monkeypatch, dtype):
 		assert messages == results[0][1]
 		for tensor, expected in zip(result, results[0][0]):
 			assert tensor.numpy().tobytes() == expected.numpy().tobytes()
+
+
+def _float16_test_values():
+	# Every 4,099th float32 bit pattern that is finite, which covers each
+	# exponent with many mantissas, and the float16 values, the midpoints
+	# between neighbouring float16 values, which are ties, and the float32
+	# values on either side of each, including the subnormals and the ends
+	# of the range.
+	bits = numpy.arange(0, 2**32, 4099, dtype=numpy.uint64).astype(
+		numpy.uint32)
+	sampled = bits.view(numpy.float32)
+	sampled = sampled[numpy.isfinite(sampled)]
+
+	halves = numpy.arange(0, 2**16, dtype=numpy.uint16).view(numpy.float16)
+	halves = numpy.sort(halves[numpy.isfinite(halves)].astype(numpy.float32))
+	midpoints = ((halves[1:].astype(numpy.float64) + halves[:-1]) / 2).astype(
+		numpy.float32)
+	near = numpy.concatenate([halves, midpoints, numpy.nextafter(midpoints,
+		numpy.float32(numpy.inf)), numpy.nextafter(midpoints,
+		numpy.float32(-numpy.inf)), numpy.float32([65519, 65520, 65536, 1e5,
+		-65520, -1e30, 3.4e38, -3.4e38])])
+	return numpy.concatenate([sampled, near]).astype(numpy.float32)
+
+
+def _numpy_float16(values):
+	hi = numpy.float32(numpy.finfo(numpy.float16).max)
+	n_capped = int(numpy.count_nonzero(numpy.abs(values) > hi))
+	clipped = numpy.clip(values, -hi, hi)
+	out = clipped.astype(numpy.float16)
+	return out, n_capped, int(numpy.count_nonzero(out != clipped))
+
+
+@pytest.mark.parametrize("width", [1, 97, 1000])
+@pytest.mark.parametrize("n_jobs", [1, 4, -1])
+def test_cast_float16_matches_numpy(width, n_jobs):
+	# The float16 kernel and torch's conversion give numpy's bits and counts
+	# for every kind of float32 value, in rows of any width, which decide
+	# whether the serial or the parallel kernel runs, on however many
+	# threads, and leave torch's thread count as it was.
+	values = _float16_test_values()
+	values = values[:values.shape[0] // width * width].reshape(-1, width)
+	expected, n_capped, n_rounded = _numpy_float16(values)
+
+	threads = torch.get_num_threads()
+	out = numpy.empty(values.shape, dtype=numpy.float16)
+	counts = tangermeme.io._cast_float16(values.copy(), out, n_jobs=n_jobs)
+
+	assert torch.get_num_threads() == threads
+	assert counts == (n_capped, n_rounded)
+	assert n_capped > 0 and n_rounded > 0
+	assert out.view(numpy.uint16).tobytes() == expected.view(
+		numpy.uint16).tobytes()
+
+
+def test_cast_float16_strided():
+	# Values and an output that are not contiguous are stored as contiguous
+	# ones are, and the values next to the output are left alone.
+	values = _float16_test_values()[:30000].reshape(100, 300)
+	expected, n_capped, n_rounded = _numpy_float16(values[:, ::2])
+
+	out = numpy.full((100, 300), 7, dtype=numpy.float16)
+	counts = tangermeme.io._cast_float16(values[:, ::2].copy(order='F'),
+		out[:, ::2])
+
+	assert counts == (n_capped, n_rounded)
+	assert out[:, ::2].view(numpy.uint16).tobytes() == numpy.ascontiguousarray(
+		expected).view(numpy.uint16).tobytes()
+	assert (out[:, 1::2] == 7).all()

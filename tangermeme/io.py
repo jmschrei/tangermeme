@@ -33,6 +33,7 @@ from .utils import _chunk_rows
 from .utils import _check_one_batch_axis
 from .utils import _check_packable
 from .utils import _numba_threads
+from .utils import _torch_threads
 from .utils import characters
 from .utils import PackedSequence
 from .utils import TangermemeWarning
@@ -503,7 +504,7 @@ _COUNT_VALUES = 1 << 24
 # stores the signals in a dtype other than float32.
 _CAST_VALUES = 1 << 28
 
-# The rows each thread of the parallel cast kernel takes at a time. A call on
+# The rows each thread of the parallel cast kernels takes at a time. A call on
 # fewer rows, or with one thread, runs the serial kernel directly.
 _CAST_ROWS_PER_TASK = 64
 
@@ -754,6 +755,121 @@ def _cast_rows_parallel(values, out, lo, hi, lo_out, hi_out):
 	return counts[:, 0].sum(), counts[:, 1].sum()
 
 
+@numba.njit(nogil=True, cache=True)
+def _float16_rows(values, bits, hi, start, end):
+	"""Cap rows `start` to `end` of float32 `values` to [-hi, hi], the range
+	of float16, in place, and count the values capped and the others that
+	float16 does not hold exactly.
+
+	`bits` is `values` viewed as uint32. A float32 inside the range is held
+	exactly when the mantissa bits that float16 lacks are zero: the lowest
+	13 for a float16 normal value, of magnitude at least 2**-14, and more
+	below it, down to 2**-24, the smallest float16 subnormal. Zero is held
+	and any other value below 2**-24 is not.
+	"""
+
+	n_capped, n_rounded = 0, 0
+	for i in range(start, end):
+		for j in range(values.shape[1]):
+			v = values[i, j]
+			if v > hi:
+				values[i, j] = hi
+				n_capped += 1
+			elif v < -hi:
+				values[i, j] = -hi
+				n_capped += 1
+			else:
+				b = bits[i, j] & 0x7fffffff
+				e = b >> 23
+				if e >= 113:
+					n_rounded += (b & 0x1fff) != 0
+				elif e >= 103:
+					n_rounded += (b & ((1 << (126 - e)) - 1)) != 0
+				else:
+					n_rounded += b != 0
+
+	return n_capped, n_rounded
+
+
+# No signature, so that importing tangermeme does not load this and start
+# numba's thread pool, which slows calls on one thread.
+@numba.njit(parallel=True, cache=True)
+def _float16_rows_parallel(values, bits, hi):
+	"""`_float16_rows` over every row, `_CAST_ROWS_PER_TASK` rows at a time
+	on numba's threads, with the same result."""
+
+	n = values.shape[0]
+	n_tasks = (n + _CAST_ROWS_PER_TASK - 1) // _CAST_ROWS_PER_TASK
+	counts = numpy.zeros((n_tasks, 2), dtype=numpy.int64)
+	for task in numba.prange(n_tasks):
+		counts[task, 0], counts[task, 1] = _float16_rows(values, bits, hi,
+			task * _CAST_ROWS_PER_TASK, min(n, (task + 1) *
+			_CAST_ROWS_PER_TASK))
+
+	return counts[:, 0].sum(), counts[:, 1].sum()
+
+
+def _cast_float16(values, out, n_jobs=1):
+	"""Store float32 `values` in float16 `out`, capping each value to the
+	range of float16 and rounding it to the nearest float16, ties to even.
+
+	The values are capped and counted in one pass of `_float16_rows`, then
+	converted by torch, which uses the CPU's conversion instructions and
+	gives the same bits as numpy many times faster. Both run on up to
+	`n_jobs` threads, which does not change the result, and torch's thread
+	count is restored afterwards.
+
+
+	Parameters
+	----------
+	values: numpy.ndarray, dtype=float32
+		The finite values to store. They may be changed in place.
+
+	out: numpy.ndarray, dtype=float16
+		The array to store them in, of the same shape as `values`.
+
+	n_jobs: int, optional
+		The largest number of threads to use, or -1 for one per CPU this
+		process may run on. Default is 1.
+
+
+	Returns
+	-------
+	n_capped: int
+		The number of values outside the range of float16.
+
+	n_rounded: int
+		The number of values inside the range that float16 does not hold
+		exactly.
+	"""
+
+	if not out.flags.c_contiguous:
+		out_ = numpy.empty(out.shape, dtype=out.dtype)
+		counts = _cast_float16(values, out_, n_jobs)
+		out[...] = out_
+		return counts
+
+	hi = numpy.float32(numpy.finfo(numpy.float16).max)
+	values = numpy.ascontiguousarray(values).reshape(-1, values.shape[-1])
+	bits = values.view(numpy.uint32)
+	threads = min(_cpu_count() if n_jobs == -1 else max(1, int(n_jobs)),
+		numba.config.NUMBA_NUM_THREADS)
+
+	n = values.shape[0]
+	with _torch_threads():
+		if n <= _CAST_ROWS_PER_TASK or threads <= 1:
+			n_capped, n_rounded = _float16_rows(values, bits, hi, 0, n)
+		else:
+			with _numba_threads(n_jobs):
+				n_capped, n_rounded = _float16_rows_parallel(values, bits, hi)
+
+		torch.set_num_threads(threads)
+		torch.from_numpy(out.reshape(values.shape)).copy_(
+			torch.from_numpy(values))
+
+	return int(n_capped), int(n_rounded)
+
+
 def _cast_signal_values(values, out, n_jobs=1):
 	"""Store float32 `values` in `out`, of the same shape, in its dtype.
 
@@ -763,7 +879,8 @@ def _cast_signal_values(values, out, n_jobs=1):
 	integer dtype, and the nearest float for a float dtype. A float dtype
 	at least as wide as float32 holds every value exactly. An integer dtype
 	is stored in one pass on up to `n_jobs` threads, which does not change
-	the result, and a narrower float dtype changes `values` in place.
+	the result, and float16, the one narrower float dtype, as
+	`_cast_float16` stores it, which changes `values` in place.
 
 
 	Parameters
@@ -796,12 +913,7 @@ def _cast_signal_values(values, out, n_jobs=1):
 		return 0, 0
 
 	if dtype.kind == "f":
-		hi = numpy.float32(numpy.finfo(dtype).max)
-		n_capped = int(numpy.count_nonzero(values > hi) +
-			numpy.count_nonzero(values < -hi))
-		numpy.clip(values, -hi, hi, out=values)
-		out[...] = values
-		return n_capped, int(numpy.count_nonzero(out != values))
+		return _cast_float16(values, out, n_jobs)
 
 	info = numpy.iinfo(dtype)
 
