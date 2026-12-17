@@ -13,6 +13,7 @@ extract_loci(
 	n_loci=None, summits=False, alphabet=['A','C','G','T'], ignore=['N'],
 	exclusion_lists=None, # BED path, DataFrame, or list
 	return_mask=False, verbose=False, n_jobs=4, return_packed=False,
+	signal_dtype=numpy.float32, in_signal_dtype=numpy.float32,
 )
 ```
 
@@ -49,6 +50,15 @@ lacks gives zeros and a `TangermemeWarning` per locus, as with a bigWig.
   parallel. The first call compiles numba kernels (about 2.5 s).
 - `return_packed=True` packs each chunk as it is read, so the full one-hot
   is never held; four-letter alphabets only.
+- `signal_dtype=numpy.uint16` (and `in_signal_dtype`) stores read counts in
+  half the memory, exact up to 65,535; values are read as float32 a group of
+  loci at a time and stored. A value the dtype cannot hold is capped to its
+  range or rounded to the nearest value it holds, with a `TangermemeWarning`
+  counting both: normalized (fractional) tracks lose precision in an integer
+  dtype, so keep them float32. `min_counts`/`max_counts` use the values as
+  read. Call `.float()` before arithmetic: a float16 sum over a window
+  overflows past 65,504, and `mean` refuses integer tensors (an integer
+  `sum` is promoted to int64).
 
 ## Coordinates back and forth
 

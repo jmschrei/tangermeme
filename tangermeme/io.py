@@ -14,6 +14,7 @@ import itertools
 
 from concurrent.futures import ThreadPoolExecutor
 
+import numba
 import numpy
 import torch
 import pandas
@@ -31,6 +32,7 @@ from .utils import _cat_packed
 from .utils import _chunk_rows
 from .utils import _check_one_batch_axis
 from .utils import _check_packable
+from .utils import _numba_threads
 from .utils import characters
 from .utils import PackedSequence
 from .utils import TangermemeWarning
@@ -497,6 +499,14 @@ _FIGWIG_ABSENT_CHROMS = r"\d+ windows are on chromosomes not in "
 # while it measures counts for `min_counts` and `max_counts`.
 _COUNT_VALUES = 1 << 24
 
+# The number of float32 values that `extract_loci` holds at once while it
+# stores the signals in a dtype other than float32.
+_CAST_VALUES = 1 << 28
+
+# The rows each thread of the parallel cast kernel takes at a time. A call on
+# fewer rows, or with one thread, runs the serial kernel directly.
+_CAST_ROWS_PER_TASK = 64
+
 
 # The number of blocks below which `_nan_to_num_rows` runs in the calling
 # thread.
@@ -669,6 +679,209 @@ def _read_figwig(reader, chroms, starts, width, n_jobs, threads):
 	values = reader.read(chroms, starts, width, dtype=numpy.float32,
 		n_jobs=n_jobs, absent='zero')
 	return _nan_to_num_rows(values, n_jobs=threads)
+
+
+def _signal_dtype(dtype, name):
+	"""The numpy dtype that `name`, `signal_dtype` or `in_signal_dtype` of
+	`extract_loci`, asks for, which must be an integer or floating point
+	dtype that torch can hold."""
+
+	try:
+		dtype = numpy.dtype(dtype)
+	except TypeError:
+		raise TypeError("{} must be a numpy dtype or something numpy.dtype "
+			"accepts, such as numpy.uint16 or 'float16', not {!r}.".format(
+			name, dtype)) from None
+
+	if dtype.kind not in "iuf":
+		raise ValueError("{} must be an integer or floating point dtype, "
+			"not {}.".format(name, dtype))
+
+	try:
+		torch.from_numpy(numpy.zeros(0, dtype=dtype))
+	except TypeError:
+		raise TypeError("{} is {}, which torch {} cannot hold.".format(name,
+			dtype, torch.__version__)) from None
+
+	return dtype
+
+
+@numba.njit(nogil=True, cache=True)
+def _cast_rows(values, out, lo, hi, lo_out, hi_out, start, end):
+	"""Store rows `start` to `end` of float32 `values` in integer `out`.
+
+	A value above `hi` or below `lo`, the largest and smallest float32 in
+	the range of `out`'s dtype, becomes `hi_out` or `lo_out`, the ends of the
+	range, and any other value its nearest integer, ties to even. Returns
+	the number of values capped and the number of others that were not
+	integers.
+	"""
+
+	n_capped, n_rounded = 0, 0
+	for i in range(start, end):
+		for j in range(values.shape[1]):
+			v = values[i, j]
+			if v > hi:
+				out[i, j] = hi_out
+				n_capped += 1
+			elif v < lo:
+				out[i, j] = lo_out
+				n_capped += 1
+			else:
+				w = numpy.rint(v)
+				if w != v:
+					n_rounded += 1
+				out[i, j] = w
+
+	return n_capped, n_rounded
+
+
+# No signature, so that importing tangermeme does not load this and start
+# numba's thread pool, which slows calls on one thread.
+@numba.njit(parallel=True, cache=True)
+def _cast_rows_parallel(values, out, lo, hi, lo_out, hi_out):
+	"""`_cast_rows` over every row, `_CAST_ROWS_PER_TASK` rows at a time on
+	numba's threads, with the same result."""
+
+	n = values.shape[0]
+	n_tasks = (n + _CAST_ROWS_PER_TASK - 1) // _CAST_ROWS_PER_TASK
+	counts = numpy.zeros((n_tasks, 2), dtype=numpy.int64)
+	for task in numba.prange(n_tasks):
+		counts[task, 0], counts[task, 1] = _cast_rows(values, out, lo, hi,
+			lo_out, hi_out, task * _CAST_ROWS_PER_TASK, min(n, (task + 1) *
+			_CAST_ROWS_PER_TASK))
+
+	return counts[:, 0].sum(), counts[:, 1].sum()
+
+
+def _cast_signal_values(values, out, n_jobs=1):
+	"""Store float32 `values` in `out`, of the same shape, in its dtype.
+
+	A value outside the range of the dtype becomes the nearest end of the
+	range, and a value inside it that the dtype cannot hold exactly becomes
+	the nearest value it can hold: the nearest integer, ties to even, for an
+	integer dtype, and the nearest float for a float dtype. A float dtype
+	at least as wide as float32 holds every value exactly. An integer dtype
+	is stored in one pass on up to `n_jobs` threads, which does not change
+	the result, and a narrower float dtype changes `values` in place.
+
+
+	Parameters
+	----------
+	values: numpy.ndarray, dtype=float32
+		The values to store, which are finite, as `_extract_signals` gives
+		them. It may be changed.
+
+	out: numpy.ndarray
+		The array to store them in, of the same shape as `values`.
+
+	n_jobs: int, optional
+		The largest number of threads to use, or -1 for one per thread numba
+		allows. Default is 1.
+
+
+	Returns
+	-------
+	n_capped: int
+		The number of values outside the range of the dtype.
+
+	n_rounded: int
+		The number of values inside the range that the dtype does not hold
+		exactly.
+	"""
+
+	dtype = out.dtype
+	if dtype.kind == "f" and dtype.itemsize >= values.dtype.itemsize:
+		out[...] = values
+		return 0, 0
+
+	if dtype.kind == "f":
+		hi = numpy.float32(numpy.finfo(dtype).max)
+		n_capped = int(numpy.count_nonzero(values > hi) +
+			numpy.count_nonzero(values < -hi))
+		numpy.clip(values, -hi, hi, out=values)
+		out[...] = values
+		return n_capped, int(numpy.count_nonzero(out != values))
+
+	info = numpy.iinfo(dtype)
+
+	# The largest and smallest float32 inside the range. Every integer
+	# dtype's lower end is zero or a power of two, which float32 holds.
+	hi = numpy.float32(info.max)
+	if int(hi) > info.max:
+		hi = numpy.nextafter(hi, numpy.float32(0))
+
+	lo = numpy.float32(info.min)
+
+	values = numpy.ascontiguousarray(values).reshape(-1, values.shape[-1])
+	out = out.reshape(-1, out.shape[-1])
+	args = (values, out, lo, hi, dtype.type(info.min), dtype.type(info.max))
+
+	n = values.shape[0]
+	if n <= _CAST_ROWS_PER_TASK or min(_cpu_count() if n_jobs == -1 else
+			int(n_jobs), numba.config.NUMBA_NUM_THREADS) <= 1:
+		n_capped, n_rounded = _cast_rows(*args, 0, n)
+	else:
+		with _numba_threads(n_jobs):
+			n_capped, n_rounded = _cast_rows_parallel(*args)
+
+	return int(n_capped), int(n_rounded)
+
+
+def _warn_signal_cast(name, dtype, n_capped, n_rounded):
+	"""Give a TangermemeWarning when storing `name`, signals or in_signals,
+	in `dtype` changed any of their values."""
+
+	if n_capped == 0 and n_rounded == 0:
+		return
+
+	if dtype.kind == "f":
+		hi = numpy.finfo(dtype).max
+		lo = -hi
+	else:
+		lo, hi = numpy.iinfo(dtype).min, numpy.iinfo(dtype).max
+
+	warnings.warn("The {} were stored in {}, which does not hold every "
+		"value exactly: {} values outside [{}, {}] were capped to that range "
+		"and {} values inside it were rounded to the nearest value {} "
+		"holds.".format(name, dtype, n_capped, lo, hi, n_rounded, dtype),
+		TangermemeWarning, stacklevel=3)
+
+
+def _extract_signals_as(signals, chroms, starts, width, n_jobs, dtype):
+	"""`_extract_signals`, stored in `dtype`.
+
+	Float32, which `_extract_signals` gives, is returned as it gives it.
+	Any other dtype is read a group of loci at a time and each group stored
+	in the returned array, so the float32 values of every locus are never
+	held at once.
+
+
+	Returns
+	-------
+	values: numpy.ndarray, dtype=dtype, shape=(n, channels, width)
+		The extracted signal, as `_extract_signals` returns it but in
+		`dtype`, capped and rounded as `_cast_signal_values` does.
+
+	n_capped, n_rounded: int
+		As `_cast_signal_values` counts them.
+	"""
+
+	if dtype == numpy.float32:
+		return _extract_signals(signals, chroms, starts, width, n_jobs), 0, 0
+
+	values = numpy.empty((len(starts), sum(_signal_channels(signals)), width),
+		dtype=dtype)
+	n_capped, n_rounded = 0, 0
+	size = max(1, _CAST_VALUES // max(1, values[:1].size))
+	for c in range(0, len(starts), size):
+		capped, rounded = _cast_signal_values(_extract_signals(signals,
+			chroms[c:c+size], starts[c:c+size], width, n_jobs),
+			values[c:c+size], n_jobs=n_jobs)
+		n_capped += capped
+		n_rounded += rounded
+
+	return values, n_capped, n_rounded
 
 
 # The fewest windows for which `_close_map` drops a map's pages on several
@@ -915,6 +1128,8 @@ def extract_loci(
 	verbose: bool = False,
 	n_jobs: int = 4,
 	return_packed: bool = False,
+	signal_dtype: numpy.dtype | type | str = numpy.float32,
+	in_signal_dtype: numpy.dtype | type | str = numpy.float32,
 ) -> torch.Tensor | PackedSequence | list[torch.Tensor | PackedSequence]:
 	"""Extract sequence and signal information for each provided locus.
 
@@ -1126,6 +1341,28 @@ def extract_loci(
 		unknown characters. The signals are returned as they are otherwise.
 		Default is False.
 
+	signal_dtype: numpy dtype or str, optional
+		The dtype the signals are returned in: any integer or floating point
+		dtype, given as anything `numpy.dtype` accepts, that torch can hold.
+		The values are read as float32, as described under `signals`, and
+		then stored in this dtype. A value outside the dtype's range becomes
+		the nearest end of the range, and a value inside it that the dtype
+		does not hold exactly becomes the nearest value it holds: the nearest
+		integer, ties to even, for an integer dtype, and the nearest float
+		for a float dtype. When any value is changed, a TangermemeWarning
+		gives the number capped and the number rounded. Read counts, which
+		are whole numbers of at least zero, are held exactly by numpy.uint16
+		up to 65,535 in half the memory of float32. A dtype other than
+		float32 is read and stored a group of loci at a time, so the float32
+		values of every locus are not held at once. `min_counts` and
+		`max_counts` are measured on the values as read, so the same loci
+		are kept whatever the dtype. Default is numpy.float32, which returns
+		the values as read.
+
+	in_signal_dtype: numpy dtype or str, optional
+		The same as `signal_dtype`, for the `in_signals`. Default is
+		numpy.float32.
+
 	Returns
 	-------
 	seqs: torch.tensor, shape=(n, len(alphabet), in_window+2*max_jitter)
@@ -1139,14 +1376,15 @@ def extract_loci(
 		as loci in the locus file after optional filtering by chromosome and
 		the second dimension is in the same order as the list of signal files,
 		with a channel for each track of a figwig file and one for each other
-		signal. If no signal files are given, this is not returned.
+		signal, of dtype `signal_dtype`. If no signal files are given, this
+		is not returned.
 
 	in_signals: torch.tensor, shape=(n, channels, in_window+2*max_jitter)
 		The extracted in signals where the first dimension is in the same order
 		as loci in the locus file after optional filtering by chromosome and
 		the second dimension is in the same order as the list of in signal files,
-		with channels as for `signals`. If no in signal files are given, this
-		is not returned.
+		with channels as for `signals`, of dtype `in_signal_dtype`. If no in
+		signal files are given, this is not returned.
 
 	kept_mask: torch.tensor, shape=(n0,), dtype=bool
 		A boolean vector of length equal to the number of peaks remaining after
@@ -1161,10 +1399,13 @@ def extract_loci(
 		If a locus is on a chromosome that is not in `sequences`, if no loci
 		remain after filtering, if `min_counts` or `max_counts` is given
 		without `signals`, if `target_idx` is out of range, if `n_loci` is
-		less than 1, or if `n_jobs` is less than 1 and not -1.
+		less than 1, if `n_jobs` is less than 1 and not -1, or if
+		`signal_dtype` or `in_signal_dtype` is not an integer or floating
+		point dtype.
 
 	TypeError
-		If `n_jobs` is not an integer.
+		If `n_jobs` is not an integer, or if `signal_dtype` or
+		`in_signal_dtype` is not a dtype or is one torch cannot hold.
 	"""
 
 	if n_loci is not None and n_loci < 1:
@@ -1178,6 +1419,9 @@ def extract_loci(
 	if n_jobs != -1 and n_jobs < 1:
 		raise ValueError("n_jobs must be at least 1, or -1 for one thread " +
 			"per CPU.")
+
+	signal_dtype = _signal_dtype(signal_dtype, "signal_dtype")
+	in_signal_dtype = _signal_dtype(in_signal_dtype, "in_signal_dtype")
 
 	signals = _load_signals(signals)
 	in_signals = _load_signals(in_signals)
@@ -1248,6 +1492,7 @@ def extract_loci(
 	# a float32. Every signal is then read at the loci examined, which gives
 	# the warnings for chromosomes a signal lacks, and kept at the kept loci.
 	signals_ = None
+	n_capped, n_rounded = 0, 0
 	if min_counts is not None or max_counts is not None:
 		target = _target_signal(signals, target_idx)
 		keep, kept_values = [], []
@@ -1272,8 +1517,16 @@ def extract_loci(
 					break
 
 			values = _extract_signals(signals, loci_chroms[c:c+n_examined],
-				starts[:n_examined], out_length, n_jobs)
-			kept_values.append(values[kept])
+				starts[:n_examined], out_length, n_jobs)[kept]
+			if signal_dtype != numpy.float32:
+				values_ = numpy.empty(values.shape, dtype=signal_dtype)
+				capped, rounded = _cast_signal_values(values, values_,
+					n_jobs=n_jobs)
+				n_capped += capped
+				n_rounded += rounded
+				values = values_
+
+			kept_values.append(values)
 			keep.extend(c + k for k in kept)
 
 			if n_loci is not None and len(keep) == n_loci:
@@ -1284,7 +1537,7 @@ def extract_loci(
 
 		# Copied group by group, so that the values are not held twice.
 		signals_ = numpy.empty((len(keep), sum(_signal_channels(signals)),
-			out_length), dtype=numpy.float32)
+			out_length), dtype=signal_dtype)
 		k = 0
 		while kept_values:
 			values = kept_values.pop(0)
@@ -1306,13 +1559,19 @@ def extract_loci(
 
 	# Extract a window of signal using the output size
 	if signals is not None and signals_ is None:
-		signals_ = _extract_signals(signals, loci_chroms, mids - out_start,
-			out_length, n_jobs)
+		signals_, n_capped, n_rounded = _extract_signals_as(signals,
+			loci_chroms, mids - out_start, out_length, n_jobs, signal_dtype)
+
+	if signals is not None:
+		_warn_signal_cast("signals", signal_dtype, n_capped, n_rounded)
 
 	# Extract a window of signal using the input size
 	if in_signals is not None:
-		in_signals_ = _extract_signals(in_signals, loci_chroms,
-			mids - in_width - max_jitter, in_window + 2 * max_jitter, n_jobs)
+		in_signals_, n_capped, n_rounded = _extract_signals_as(in_signals,
+			loci_chroms, mids - in_width - max_jitter, in_window + 2 *
+			max_jitter, n_jobs, in_signal_dtype)
+		_warn_signal_cast("in_signals", in_signal_dtype, n_capped,
+			n_rounded)
 
 	# Extract a window of sequence using the input size
 	threads = _cpu_count() if n_jobs == -1 else int(n_jobs)
