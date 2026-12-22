@@ -38,7 +38,7 @@ dependencies = [
     "pandas>=2.0",
     "torch>=2.0",
     "pyfaidx>=0.7.2.1",
-    "figwig>=0.3.2",
+    "figwig @ git+https://github.com/jmschrei/figwig.git@main",
     "tqdm>=4.65",
     "numba>=0.58",
     "joblib>=1.3",
@@ -106,3 +106,6 @@ markers = [
     "cmd: tests that invoke command-line entry points",
     "gpu: tests that run on GPU (auto-skipped when CUDA is unavailable)",
 ]
+
+[tool.hatch.metadata]
+allow-direct-references = true

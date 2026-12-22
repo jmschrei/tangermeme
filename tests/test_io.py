@@ -4354,3 +4354,688 @@ def test_extract_loci_keeps_torch_threads():
 		"loci = pandas.DataFrame({'chrom': ['chr1'] * 100, "
 		"'start': range(100, 200), 'end': range(110, 210)})\n"
 		"extract_loci(loci, 'tests/data/test.fa', in_window=20)\n") == 1
+
+
+###
+# signal_dtype and in_signal_dtype store the signals in another dtype. Each
+# value is the float32 value as read, capped to the dtype's range and rounded
+# to the nearest value it holds, which `_reference_cast` computes with
+# Python's round, ties to even, and Python integers.
+###
+
+
+# Values that test the ends of every dtype's range and its rounding: halves,
+# float16's largest exact integer (2048), its largest value (65504), and
+# values past the range of each integer dtype but int64 and of float16. They
+# are small enough that a window's sum is finite in float32.
+SPECIAL_VALUES = numpy.array([0, 1, 2, 0.5, 1.5, 2.5, -0.5, -1.5, 0.1, 2.7,
+	127, 128, 255, 256, 2047, 2048, 2049, 2051, 32767, 32768, 65504, 65519,
+	65520, 65535, 65536, 70000, 3e9, 1e10, -1, -40000, -1e10, 2.0**33],
+	dtype=numpy.float32)
+
+SIGNAL_DTYPES = [numpy.uint8, numpy.int8, numpy.uint16, numpy.int16,
+	numpy.uint32, numpy.int32, numpy.uint64, numpy.int64, numpy.float16,
+	numpy.float32, numpy.float64]
+
+# Four loci on chr7, whose windows of out_window=32 each cover every value
+# of the repeated SPECIAL_VALUES once.
+SPECIAL_LOCI = pandas.DataFrame({'chrom': ['chr7'] * 4,
+	'start': [84, 501, 990, 1480], 'end': [116, 533, 1010, 1520]})
+
+
+def _reference_cast(y, dtype):
+	"""The float32 tensor `y` stored in `dtype` by the documented rule, and
+	the number of values capped and rounded."""
+
+	dtype = numpy.dtype(dtype)
+	values = y.numpy().astype(numpy.float64).ravel().tolist()
+	if dtype.kind == "f":
+		hi = float(numpy.finfo(dtype).max)
+		lo = -hi
+	else:
+		lo, hi = int(numpy.iinfo(dtype).min), int(numpy.iinfo(dtype).max)
+
+	out, n_capped, n_rounded = [], 0, 0
+	for v in values:
+		if v > hi or v < lo:
+			n_capped += 1
+			out.append(hi if v > hi else lo)
+		elif dtype.kind == "f":
+			out.append(v)
+			n_rounded += float(numpy.array(v, dtype=dtype)) != v
+		else:
+			out.append(round(v))
+			n_rounded += out[-1] != v
+
+	out = numpy.array(out, dtype=dtype).reshape(y.shape)
+	return out, n_capped, n_rounded
+
+
+def _special_signal(length=2000):
+	return {'chr7': numpy.resize(SPECIAL_VALUES, length).astype(
+		numpy.float32)}
+
+
+@pytest.fixture(scope="module")
+def special_paths(tmp_path_factory):
+	# The repeated SPECIAL_VALUES on chr7 as a bigWig and as a figwig file.
+	path = tmp_path_factory.mktemp("special")
+	values = _special_signal()['chr7']
+	bigwig = str(path / "special.bw")
+	starts = numpy.arange(len(values))
+	figwig.write_bigwig(bigwig, {'chr7': len(values)}, ['chr7'] * len(values),
+		starts, values, ends=starts + 1)
+	return {'bigwig': bigwig, 'figwig': _write_figwig(str(path /
+		"special.fw"), [bigwig], ['special'])}
+
+
+def _cast_warnings(record):
+	return [w for w in record if issubclass(w.category, TangermemeWarning)
+		and "were stored in" in str(w.message)]
+
+
+@pytest.mark.parametrize("dtype", [None, numpy.float32, 'float32', 'f4',
+	numpy.dtype('float32')])
+def test_extract_loci_signal_dtype_float32_is_the_default(dtype):
+	# Float32, however it is spelled, returns what the defaults return, and
+	# gives no warning, for the special values and for bigWig signals.
+	kwargs = {} if dtype is None else {'signal_dtype': dtype,
+		'in_signal_dtype': dtype}
+	for loci, signals, out_window in [(SPECIAL_LOCI, [_special_signal()], 32),
+		("tests/data/test.bed", ["tests/data/test.bw", "tests/data/test2.bw"],
+		10)]:
+		with warnings.catch_warnings(record=True) as record:
+			warnings.simplefilter("always")
+			result = extract_loci(loci, "tests/data/test.fa", signals,
+				signals, in_window=8, out_window=out_window, **kwargs)
+		expected = extract_loci(loci, "tests/data/test.fa", signals, signals,
+			in_window=8, out_window=out_window)
+
+		assert _cast_warnings(record) == []
+		for tensor, expected_tensor in zip(result, expected):
+			assert tensor.dtype == expected_tensor.dtype
+			assert tensor.numpy().tobytes() == expected_tensor.numpy().tobytes()
+		assert result[1].dtype == result[2].dtype == torch.float32
+
+
+@pytest.mark.parametrize("dtype", SIGNAL_DTYPES)
+def test_extract_loci_signal_dtype_caps_and_rounds(dtype):
+	# Every value is capped to the range and rounded to the nearest value the
+	# dtype holds, and a warning gives the counts unless no value changed.
+	y32 = extract_loci(SPECIAL_LOCI, "tests/data/test.fa", [_special_signal()],
+		in_window=8, out_window=32)[1]
+	expected, n_capped, n_rounded = _reference_cast(y32, dtype)
+
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		y = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
+			[_special_signal()], in_window=8, out_window=32,
+			signal_dtype=dtype)[1]
+
+	assert y.numpy().dtype == numpy.dtype(dtype)
+	assert y.shape == y32.shape
+	assert y.numpy().tobytes() == expected.tobytes()
+
+	record = _cast_warnings(record)
+	if n_capped == n_rounded == 0:
+		assert record == []
+	else:
+		assert len(record) == 1
+		message = str(record[0].message)
+		assert message.startswith("The signals were stored in {}".format(
+			numpy.dtype(dtype)))
+		assert "{} values outside".format(n_capped) in message
+		assert "{} values inside it were rounded".format(n_rounded) in message
+		assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize("dtype,values,expected", [
+	(numpy.int16, [0.5, 1.5, 2.5, -0.5, -1.5, -2.5, 2.7, -2.7, 0.49],
+		[0, 2, 2, 0, -2, -2, 3, -3, 0]),
+	(numpy.uint16, [70000, 65535.5, -1, -0.4, 3e38], [65535, 65535, 0, 0,
+		65535]),
+	(numpy.uint8, [255.4, 255.6, 256, 1e9], [255, 255, 255, 255]),
+	(numpy.int64, [1e30, -1e30, 3.4028235e38, 2**40 + 0.0],
+		[2**63 - 1, -2**63, 2**63 - 1, 2**40]),
+	(numpy.uint64, [1e30, -5, 2**60 + 0.0], [2**64 - 1, 0, 2**60]),
+	(numpy.int32, [2147483520, 2147483648, -2147483648, -3e9],
+		[2147483520, 2**31 - 1, -2**31, -2**31]),
+	(numpy.float16, [2049, 2051, 70000, -70000, 65519, 0.1],
+		[2048, 2052, 65504, -65504, 65504, numpy.float16(0.1)]),
+])
+def test_extract_loci_signal_dtype_values(dtype, values, expected):
+	# Values chosen at the ends of each dtype's range: ties go to the even
+	# integer, and a value past the range becomes its end, including the
+	# ends of int32 and int64, which float32 does not hold.
+	y, record = _values_at(values, dtype)
+	assert y.numpy().dtype == numpy.dtype(dtype)
+	assert y.numpy()[0, 0].tolist() == expected
+	assert len(record) == 1
+
+
+def _values_at(values, dtype):
+	"""The window of one locus whose signal is `values`, stored in
+	`dtype`, and the warnings storing it gives."""
+
+	n = len(values)
+	signal = numpy.zeros(2000, dtype=numpy.float32)
+	signal[100:100+n] = values
+	loci = pandas.DataFrame({'chrom': ['chr7'], 'start': [100], 'end': [100
+		+ n]})
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		y = extract_loci(loci, "tests/data/test.fa", [{'chr7': signal}],
+			in_window=2, out_window=n, signal_dtype=dtype)[1]
+
+	return y, _cast_warnings(record)
+
+
+@pytest.mark.parametrize("dtype", [numpy.uint16, numpy.int32, numpy.float16,
+	numpy.float64])
+def test_extract_loci_signal_dtype_exact_values_do_not_warn(dict_signal, dtype):
+	# Whole numbers the dtype holds are returned unchanged, with no warning.
+	# dict_signal's values are whole numbers up to 61,999, which float16
+	# does not hold above 2,048, so float16 is given values below that.
+	signal = dict_signal
+	if dtype == numpy.float16:
+		signal = {chrom: values % 2049 for chrom, values in dict_signal.items()}
+
+	y32 = extract_loci("tests/data/test.bed", "tests/data/test.fa", [signal],
+		in_window=8, out_window=10)[1]
+	with warnings.catch_warnings():
+		warnings.simplefilter("error", TangermemeWarning)
+		y = extract_loci("tests/data/test.bed", "tests/data/test.fa", [signal],
+			in_window=8, out_window=10, signal_dtype=dtype)[1]
+
+	assert y.numpy().dtype == numpy.dtype(dtype)
+	assert torch.equal(y.double(), y32.double())
+
+
+def test_extract_loci_signal_dtype_nan_and_inf():
+	# NaN is zero and infinities the largest finite float32, as without a
+	# dtype, which is then capped to the dtype's range and counted.
+	values = [numpy.nan, numpy.inf, -numpy.inf, 3]
+	for dtype, expected in [(numpy.uint16, [0, 65535, 0, 3]), (numpy.int8,
+		[0, 127, -128, 3]), (numpy.float16, [0, 65504, -65504, 3]),
+		(numpy.int64, [0, 2**63 - 1, -2**63, 3])]:
+		y, record = _values_at(values, dtype)
+		assert y.numpy()[0, 0].tolist() == expected
+		assert len(record) == 1
+		assert "2 values outside" in str(record[0].message)
+		assert "0 values inside it were rounded" in str(record[0].message)
+
+
+@pytest.mark.parametrize("dtype", [numpy.bool_, numpy.complex64, object, 'U5',
+	'M8[s]', 'm8[s]', 'S3'])
+def test_extract_loci_signal_dtype_raises_not_numeric(dtype):
+	for name in ('signal_dtype', 'in_signal_dtype'):
+		with pytest.raises(ValueError, match="{} must be an integer or "
+			"floating point dtype".format(name)):
+			extract_loci("tests/data/test.bed", "tests/data/test.fa",
+				["tests/data/test.bw"], ["tests/data/test.bw"], in_window=8,
+				out_window=10, **{name: dtype})
+
+
+@pytest.mark.parametrize("dtype", ['notadtype', torch.float16, 3])
+def test_extract_loci_signal_dtype_raises_not_a_dtype(dtype):
+	for name in ('signal_dtype', 'in_signal_dtype'):
+		with pytest.raises(TypeError, match="{} must be a numpy dtype".format(
+			name)):
+			extract_loci("tests/data/test.bed", "tests/data/test.fa",
+				["tests/data/test.bw"], ["tests/data/test.bw"], in_window=8,
+				out_window=10, **{name: dtype})
+
+
+@pytest.mark.skipif(numpy.dtype(numpy.longdouble).itemsize <= 8,
+	reason="longdouble is float64 on this platform")
+def test_extract_loci_signal_dtype_raises_torch_cannot_hold():
+	with pytest.raises(TypeError, match="which torch .* cannot hold"):
+		extract_loci("tests/data/test.bed", "tests/data/test.fa",
+			["tests/data/test.bw"], in_window=8, out_window=10,
+			signal_dtype=numpy.longdouble)
+
+
+def test_extract_loci_signal_dtype_raises_without_signals():
+	# The dtypes are checked whether or not there are signals to store, and
+	# a valid one without signals changes nothing.
+	with pytest.raises(ValueError, match="signal_dtype must be"):
+		extract_loci("tests/data/test.bed", "tests/data/test.fa", in_window=8,
+			signal_dtype=numpy.bool_)
+
+	X = extract_loci("tests/data/test.bed", "tests/data/test.fa", in_window=8,
+		signal_dtype=numpy.uint16, in_signal_dtype=numpy.float16)
+	assert torch.equal(X, extract_loci("tests/data/test.bed",
+		"tests/data/test.fa", in_window=8))
+
+
+@pytest.mark.parametrize("signal_dtype,in_signal_dtype", [
+	(numpy.uint16, numpy.float32), (numpy.float32, numpy.uint16),
+	(numpy.uint8, numpy.float16), (numpy.int64, numpy.int16)])
+def test_extract_loci_signal_dtype_signals_and_in_signals(signal_dtype,
+	in_signal_dtype):
+	# Each dtype applies to its own signals, warns for its own signals, and
+	# leaves the sequences and the other signals as they are.
+	signal = [_special_signal()]
+	X32, y32, y32_in = extract_loci(SPECIAL_LOCI, "tests/data/test.fa", signal,
+		signal, in_window=32, out_window=32)
+
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		X, y, y_in = extract_loci(SPECIAL_LOCI, "tests/data/test.fa", signal,
+			signal, in_window=32, out_window=32, signal_dtype=signal_dtype,
+			in_signal_dtype=in_signal_dtype)
+
+	assert torch.equal(X, X32)
+	assert y.numpy().tobytes() == _reference_cast(y32, signal_dtype)[0].tobytes()
+	assert y_in.numpy().tobytes() == _reference_cast(y32_in,
+		in_signal_dtype)[0].tobytes()
+
+	names = [str(w.message).split(" were")[0] for w in _cast_warnings(record)]
+	assert names == ["The signals"] * (numpy.dtype(signal_dtype) !=
+		numpy.float32) + ["The in_signals"] * (numpy.dtype(in_signal_dtype)
+		!= numpy.float32)
+
+
+def test_extract_loci_in_signal_dtype_in_signals_only():
+	signal = [_special_signal()]
+	X32, y32 = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
+		in_signals=signal, in_window=32)
+	with pytest.warns(TangermemeWarning, match="The in_signals were stored"):
+		X, y = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
+			in_signals=signal, in_window=32, in_signal_dtype=numpy.uint16,
+			signal_dtype=numpy.int8)
+
+	assert torch.equal(X, X32)
+	assert y.numpy().tobytes() == _reference_cast(y32, numpy.uint16)[0].tobytes()
+
+
+def _special_signals(kind, special_paths):
+	return {
+		'path': lambda: [special_paths['bigwig']],
+		'pathlib': lambda: [pathlib.Path(special_paths['bigwig'])],
+		'reader': lambda: [figwig.BigWigReader(special_paths['bigwig'])],
+		'figwig': lambda: [special_paths['figwig']],
+		'figwig reader': lambda: [figwig.FigWigReader(special_paths['figwig'])],
+		'dict': lambda: [_special_signal()],
+		'mixed': lambda: [special_paths['bigwig'], _special_signal(),
+			special_paths['figwig']],
+	}[kind]()
+
+
+@pytest.mark.parametrize("kind", ['path', 'pathlib', 'reader', 'figwig',
+	'figwig reader', 'dict', 'mixed'])
+@pytest.mark.parametrize("dtype", [numpy.uint16, numpy.int8, numpy.float16])
+def test_extract_loci_signal_dtype_signal_kinds(special_paths, kind, dtype):
+	# Every kind of signal, and a mix of them, is read as float32 and stored
+	# by the same rule.
+	kwargs = dict(in_window=8, out_window=32)
+	y32, y32_in = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
+		_special_signals(kind, special_paths), _special_signals(kind,
+		special_paths), **kwargs)[1:]
+
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", TangermemeWarning)
+		y, y_in = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
+			_special_signals(kind, special_paths), _special_signals(kind,
+			special_paths), signal_dtype=dtype, in_signal_dtype=dtype,
+			**kwargs)[1:]
+
+	assert y.numpy().tobytes() == _reference_cast(y32, dtype)[0].tobytes()
+	assert y_in.numpy().tobytes() == _reference_cast(y32_in, dtype)[0].tobytes()
+
+
+def test_extract_loci_signal_dtype_pybigtools(special_paths):
+	with pytest.warns(FutureWarning):
+		y32 = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
+			[pybigtools.open(special_paths['bigwig'])], in_window=8,
+			out_window=32)[1]
+	with pytest.warns(FutureWarning):
+		with warnings.catch_warnings():
+			warnings.simplefilter("ignore", TangermemeWarning)
+			y = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
+				[pybigtools.open(special_paths['bigwig'])], in_window=8,
+				out_window=32, signal_dtype=numpy.uint16)[1]
+
+	assert y.numpy().tobytes() == _reference_cast(y32, numpy.uint16)[0].tobytes()
+
+
+# Values that test the direct figwig reads against the documented rule: NaN,
+# infinities, ties, the ends of uint16 and float16, and, in a float64 track,
+# values that float32 rounds before they are stored.
+EDGE_VALUES = numpy.array([numpy.nan, numpy.inf, -numpy.inf, 2.5, 2.5000002,
+	0.1, -3, 65519, 70000, 1e10, 2.5000000001, 1e300, 0.49999999999])
+
+
+@pytest.fixture(scope="module")
+def edge_paths(tmp_path_factory):
+	# EDGE_VALUES repeated over chr7 as a bigWig, written by pybigtools, which
+	# keeps infinities, and as a figwig file with a float32 track and as one
+	# with a float64 track, with the infinities of each type as 0, which a
+	# figwig file does not hold.
+	path = tmp_path_factory.mktemp("edge")
+	values = numpy.resize(EDGE_VALUES, 2000)
+	bigwig = str(path / "edge.bw")
+	writer = pybigtools.open(bigwig, 'w')
+	writer.write({'chr7': len(values)}, [('chr7', i, i + 1, float(numpy.float32(
+		v))) for i, v in enumerate(values)])
+	paths = {'bigwig': bigwig}
+	for dtype in ('float32', 'float64'):
+		with numpy.errstate(over='ignore'), warnings.catch_warnings():
+			# The writer's float32 summaries overflow on 1e300 too.
+			warnings.simplefilter("ignore", RuntimeWarning)
+			track = values.astype(dtype)
+			track[numpy.isinf(track)] = 0
+			paths[dtype] = str(path / "edge{}.fw".format(dtype))
+			with figwig.FigWigWriter(paths[dtype], {'chr7': len(values)}, [{
+					'name': 'edge', 'dtype': dtype}], tile=64) as writer:
+				writer.write('chr7', [0], track[None, None])
+	return paths
+
+
+@pytest.mark.parametrize("kind, direct", [('bigwig', True), ('float32', True),
+	('float64', False)])
+@pytest.mark.parametrize("dtype", [numpy.uint8, numpy.uint16, numpy.int16,
+	numpy.int64, numpy.float16, numpy.float64])
+def test_extract_loci_signal_dtype_figwig_reads(edge_paths, monkeypatch, kind,
+	direct, dtype):
+	# bigWigs, and figwig files whose tracks float32 holds, are read by
+	# figwig straight into the dtype, with no float32 read; a float64 track,
+	# and NaN read into an integer dtype, are read as float32 and stored. All
+	# give what storing the float32 values gives, with the same counts.
+	loci = pandas.DataFrame({'chrom': ['chr7'] * 3, 'start': [100, 700, 1300],
+		'end': [140, 740, 1340]})
+	kwargs = dict(in_window=8, out_window=40)
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", TangermemeWarning)
+		y32 = extract_loci(loci, "tests/data/test.fa", [edge_paths[kind]],
+			**kwargs)[1]
+
+	calls = []
+	extract_signals = tangermeme.io._extract_signals
+	monkeypatch.setattr(tangermeme.io, "_extract_signals", lambda *args,
+		**kw: calls.append(1) or extract_signals(*args, **kw))
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		y = extract_loci(loci, "tests/data/test.fa", [edge_paths[kind]],
+			signal_dtype=dtype, **kwargs)[1]
+
+	expected, n_capped, n_rounded = _reference_cast(y32, dtype)
+	assert y.numpy().tobytes() == expected.tobytes()
+	record = _cast_warnings(record)
+	if n_capped or n_rounded:
+		assert len(record) == 1
+		message = str(record[0].message)
+		assert "{} values outside".format(n_capped) in message
+		assert "{} values inside it were rounded".format(n_rounded) in message
+	else:
+		assert record == []
+
+	# The float32 track holds NaN, which an integer dtype reads as float32.
+	nan_into_integer = kind == 'float32' and numpy.dtype(dtype).kind in "iu"
+	assert (len(calls) == 0) == (direct and not nan_into_integer)
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+@pytest.mark.parametrize("kwargs", [
+	{},
+	{'max_jitter': 3},
+	{'n_loci': 2},
+	{'n_loci': 3, 'return_mask': True},
+	{'return_packed': True},
+	{'min_counts': 20000, 'target_idx': 1},
+	{'max_counts': 40000, 'target_idx': 1, 'return_mask': True},
+	{'min_counts': 0, 'max_counts': 1e30, 'n_loci': 2, 'max_jitter': 2},
+	{'min_counts': 20000, 'max_counts': 50000, 'target_idx': -1,
+		'return_mask': True},
+	{'min_counts': 20000, 'target_idx': -1, 'n_loci': 1},
+	{'exclusion_lists': pandas.DataFrame({'chrom': ['chr7'], 'start': [500],
+		'end': [540]})},
+	{'chroms': ['chr7'], 'n_jobs': 1},
+	{'n_jobs': -1},
+])
+@pytest.mark.parametrize("dtype", [numpy.uint16, numpy.int16, numpy.float16,
+	numpy.float64])
+def test_extract_loci_signal_dtype_with_other_parameters(kwargs, dtype):
+	# With any other parameter, the same loci are kept as with float32 and
+	# their values are stored by the same rule. min_counts and max_counts are
+	# measured on the values as read. The second signal is each position's
+	# coordinate, so the loci differ in its counts.
+	scaled = {'chr7': numpy.arange(2000, dtype=numpy.float32)}
+	loci = pandas.concat([SPECIAL_LOCI, pandas.DataFrame({'chrom': ['chr7'],
+		'start': [1800], 'end': [1840]})], ignore_index=True)
+	signals = [_special_signal(), scaled]
+	expected = extract_loci(loci, "tests/data/test.fa", signals, signals,
+		in_window=40, out_window=32, **kwargs)
+
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		result = extract_loci(loci, "tests/data/test.fa", signals, signals,
+			in_window=40, out_window=32, signal_dtype=dtype,
+			in_signal_dtype=dtype, **kwargs)
+
+	assert len(result) == len(expected)
+	X, X32 = result[0], expected[0]
+	if kwargs.get('return_packed'):
+		X, X32 = X.to_one_hot(), X32.to_one_hot()
+	assert torch.equal(X, X32)
+
+	counts = []
+	for tensor, tensor32 in zip(result[1:3], expected[1:3]):
+		cast, n_capped, n_rounded = _reference_cast(tensor32, dtype)
+		assert tensor.numpy().tobytes() == cast.tobytes()
+		counts.append((n_capped, n_rounded))
+
+	if kwargs.get('return_mask'):
+		assert torch.equal(result[-1], expected[-1])
+
+	record = _cast_warnings(record)
+	assert [str(w.message) for w in record] == [
+		"The {} were stored in {}, which does not hold every value exactly: "
+		"{} values outside [{}, {}] were capped to that range and {} values "
+		"inside it were rounded to the nearest value {} holds.".format(name,
+		numpy.dtype(dtype), c, *(_dtype_range(dtype)), r, numpy.dtype(dtype))
+		for name, (c, r) in zip(["signals", "in_signals"], counts)
+		if c + r > 0]
+
+
+def _dtype_range(dtype):
+	dtype = numpy.dtype(dtype)
+	if dtype.kind == "f":
+		return -numpy.finfo(dtype).max, numpy.finfo(dtype).max
+	return numpy.iinfo(dtype).min, numpy.iinfo(dtype).max
+
+
+@pytest.mark.parametrize("cast_values", [1, 31, 32, 33, 32 * 3 - 1, 32 * 5])
+@pytest.mark.parametrize("dtype", [numpy.uint16, numpy.float16])
+def test_extract_loci_signal_dtype_in_groups(monkeypatch, cast_values, dtype):
+	# Reading and storing the loci a group at a time gives what one group
+	# gives, with the same counts, and never reads more loci at once than a
+	# group holds: one locus when a group holds fewer values than a window.
+	loci = pandas.DataFrame({'chrom': ['chr7'] * 9, 'start': numpy.arange(9) *
+		200 + 50, 'end': numpy.arange(9) * 200 + 90})
+	signals = [_special_signal()]
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		expected = extract_loci(loci, "tests/data/test.fa", signals, signals,
+			in_window=32, out_window=32, signal_dtype=dtype,
+			in_signal_dtype=dtype)
+	expected_messages = [str(w.message) for w in _cast_warnings(record)]
+
+	sizes = []
+	original = tangermeme.io._extract_signals
+
+	def recording(signals, chroms, *args, **kwargs):
+		sizes.append(len(chroms))
+		return original(signals, chroms, *args, **kwargs)
+
+	monkeypatch.setattr(tangermeme.io, "_CAST_VALUES", cast_values)
+	monkeypatch.setattr(tangermeme.io, "_extract_signals", recording)
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		result = extract_loci(loci, "tests/data/test.fa", signals, signals,
+			in_window=32, out_window=32, signal_dtype=dtype,
+			in_signal_dtype=dtype)
+
+	for tensor, expected_tensor in zip(result, expected):
+		assert tensor.numpy().tobytes() == expected_tensor.numpy().tobytes()
+	assert [str(w.message) for w in _cast_warnings(record)] == expected_messages
+	assert len(expected_messages) == 2
+	assert max(sizes) == max(1, cast_values // 32)
+	assert sum(sizes) == 2 * len(loci)
+
+
+def test_extract_loci_signal_dtype_float32_reads_in_one_group(monkeypatch):
+	# Float32 is read in one call however small the groups.
+	sizes = []
+	original = tangermeme.io._extract_signals
+
+	def recording(signals, chroms, *args, **kwargs):
+		sizes.append(len(chroms))
+		return original(signals, chroms, *args, **kwargs)
+
+	monkeypatch.setattr(tangermeme.io, "_CAST_VALUES", 1)
+	monkeypatch.setattr(tangermeme.io, "_extract_signals", recording)
+	extract_loci(SPECIAL_LOCI, "tests/data/test.fa", [_special_signal()],
+		[_special_signal()], in_window=32, out_window=32)
+	assert sizes == [4, 4]
+
+
+def test_extract_loci_signal_dtype_missing_chromosome_warns(monkeypatch):
+	# A chromosome a bigWig lacks gives zeros and a warning for each
+	# locus, and zeros are stored exactly, read as float32, straight into
+	# uint16, or in groups, each warning attributed to the same line of
+	# extract_loci. test3.bw only has chr1.
+	messages = []
+	for dtype, grouped in ((numpy.float32, False), (numpy.uint16, False),
+			(numpy.uint16, True)):
+		if grouped:
+			monkeypatch.setattr(tangermeme.io, "_read_figwig_as",
+				lambda *args: None)
+
+		with warnings.catch_warnings(record=True) as record:
+			warnings.simplefilter("always")
+			y = extract_loci("tests/data/test.bed", "tests/data/test.fa",
+				["tests/data/test3.bw"], in_window=8, out_window=10,
+				signal_dtype=dtype)[1]
+		messages.append(sorted((str(w.message), w.filename, w.lineno) for w
+			in record if "not valid bigwig indexes" in str(w.message)))
+		assert torch.equal(y[3:].double(), torch.zeros(2, 1, 10,
+			dtype=torch.float64))
+
+	assert messages[0] == messages[1] == messages[2]
+	assert len(messages[0]) == 2
+	assert messages[0][0][1] == tangermeme.io.__file__
+
+
+@pytest.mark.parametrize("dtype", [numpy.uint16, numpy.float16])
+def test_extract_loci_signal_dtype_does_not_modify_inputs(dtype):
+	signal = _special_signal()
+	before = signal['chr7'].copy()
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", TangermemeWarning)
+		extract_loci(SPECIAL_LOCI, "tests/data/test.fa", [signal], [signal],
+			in_window=32, out_window=32, signal_dtype=dtype,
+			in_signal_dtype=dtype)
+	assert signal['chr7'].tobytes() == before.tobytes()
+
+
+@pytest.mark.parametrize("dtype", [numpy.uint8, numpy.int16, numpy.uint16,
+	numpy.int32, numpy.uint64, numpy.int64, numpy.float16])
+def test_extract_loci_signal_dtype_threads(monkeypatch, dtype):
+	# The integer and float16 kernels run on several threads, one row per
+	# task, store and count what they do on one thread, and leave torch's
+	# thread count as it was.
+	monkeypatch.setattr(tangermeme.io, "_CAST_ROWS_PER_TASK", 1)
+	loci = pandas.DataFrame({'chrom': ['chr7'] * 9, 'start': numpy.arange(9) *
+		200 + 50, 'end': numpy.arange(9) * 200 + 90})
+	signals = [_special_signal(), {'chr7': _special_signal()['chr7'][::-1]
+		.copy()}]
+
+	results = []
+	threads = torch.get_num_threads()
+	for n_jobs in (1, 4, -1):
+		with warnings.catch_warnings(record=True) as record:
+			warnings.simplefilter("always")
+			result = extract_loci(loci, "tests/data/test.fa", signals, signals,
+				in_window=32, out_window=32, signal_dtype=dtype,
+				in_signal_dtype=dtype, n_jobs=n_jobs)
+		results.append((result, [str(w.message) for w in
+			_cast_warnings(record)]))
+		assert torch.get_num_threads() == threads
+
+	y32 = extract_loci(loci, "tests/data/test.fa", signals, in_window=32,
+		out_window=32)[1]
+	assert results[0][0][1].numpy().tobytes() == _reference_cast(y32,
+		dtype)[0].tobytes()
+	for result, messages in results[1:]:
+		assert messages == results[0][1]
+		for tensor, expected in zip(result, results[0][0]):
+			assert tensor.numpy().tobytes() == expected.numpy().tobytes()
+
+
+def _float16_test_values():
+	# Every 4,099th float32 bit pattern that is finite, which covers each
+	# exponent with many mantissas, and the float16 values, the midpoints
+	# between neighbouring float16 values, which are ties, and the float32
+	# values on either side of each, including the subnormals and the ends
+	# of the range.
+	bits = numpy.arange(0, 2**32, 4099, dtype=numpy.uint64).astype(
+		numpy.uint32)
+	sampled = bits.view(numpy.float32)
+	sampled = sampled[numpy.isfinite(sampled)]
+
+	halves = numpy.arange(0, 2**16, dtype=numpy.uint16).view(numpy.float16)
+	halves = numpy.sort(halves[numpy.isfinite(halves)].astype(numpy.float32))
+	midpoints = ((halves[1:].astype(numpy.float64) + halves[:-1]) / 2).astype(
+		numpy.float32)
+	near = numpy.concatenate([halves, midpoints, numpy.nextafter(midpoints,
+		numpy.float32(numpy.inf)), numpy.nextafter(midpoints,
+		numpy.float32(-numpy.inf)), numpy.float32([65519, 65520, 65536, 1e5,
+		-65520, -1e30, 3.4e38, -3.4e38])])
+	return numpy.concatenate([sampled, near]).astype(numpy.float32)
+
+
+def _numpy_float16(values):
+	hi = numpy.float32(numpy.finfo(numpy.float16).max)
+	n_capped = int(numpy.count_nonzero(numpy.abs(values) > hi))
+	clipped = numpy.clip(values, -hi, hi)
+	out = clipped.astype(numpy.float16)
+	return out, n_capped, int(numpy.count_nonzero(out != clipped))
+
+
+@pytest.mark.parametrize("width", [1, 97, 1000])
+@pytest.mark.parametrize("n_jobs", [1, 4, -1])
+def test_cast_float16_matches_numpy(width, n_jobs):
+	# The float16 kernel and torch's conversion give numpy's bits and counts
+	# for every kind of float32 value, in rows of any width, which decide
+	# whether the serial or the parallel kernel runs, on however many
+	# threads, and leave torch's thread count as it was.
+	values = _float16_test_values()
+	values = values[:values.shape[0] // width * width].reshape(-1, width)
+	expected, n_capped, n_rounded = _numpy_float16(values)
+
+	threads = torch.get_num_threads()
+	out = numpy.empty(values.shape, dtype=numpy.float16)
+	counts = tangermeme.io._cast_float16(values.copy(), out, n_jobs=n_jobs)
+
+	assert torch.get_num_threads() == threads
+	assert counts == (n_capped, n_rounded)
+	assert n_capped > 0 and n_rounded > 0
+	assert out.view(numpy.uint16).tobytes() == expected.view(
+		numpy.uint16).tobytes()
+
+
+def test_cast_float16_strided():
+	# Values and an output that are not contiguous are stored as contiguous
+	# ones are, and the values next to the output are left alone.
+	values = _float16_test_values()[:30000].reshape(100, 300)
+	expected, n_capped, n_rounded = _numpy_float16(values[:, ::2])
+
+	out = numpy.full((100, 300), 7, dtype=numpy.float16)
+	counts = tangermeme.io._cast_float16(values[:, ::2].copy(order='F'),
+		out[:, ::2])
+
+	assert counts == (n_capped, n_rounded)
+	assert out[:, ::2].view(numpy.uint16).tobytes() == numpy.ascontiguousarray(
+		expected).view(numpy.uint16).tobytes()
+	assert (out[:, 1::2] == 7).all()
