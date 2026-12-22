@@ -13,6 +13,7 @@ io
 --
 
 	- ``extract_loci`` takes ``signal_dtype`` and ``in_signal_dtype``, the dtypes the signals and in_signals are returned in. Read counts held as ``numpy.uint16`` take half the memory of float32, exactly up to 65,535. bigWigs, and a figwig file whose tracks float32 holds exactly, are read by figwig straight into the dtype; other signals are read a group of loci at a time, so the float32 values of every locus are not held at once. A value outside the dtype's range is capped to it and one inside that the dtype does not hold is rounded to the nearest value it holds, with a ``TangermemeWarning`` giving how many of each. ``min_counts`` and ``max_counts`` are measured on the values as read. The default, float32, returns the values as before.
+	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
 
 Version 1.7.0

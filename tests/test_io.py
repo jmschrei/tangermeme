@@ -459,6 +459,26 @@ def test_load_signals_raises_not_list():
 			_load_signals(signals)
 
 
+@pytest.mark.parametrize("empty", [[], ()])
+def test_load_signals_raises_empty(empty):
+	with pytest.raises(ValueError, match="^signals must hold at least one"):
+		_load_signals(empty)
+
+	with pytest.raises(ValueError, match="^in_signals must hold at least"):
+		_load_signals(empty, "in_signals")
+
+
+@pytest.mark.parametrize("kwargs", [{'signals': []}, {'in_signals': []},
+	{'signals': [], 'min_counts': 0}, {'signals': ["tests/data/test.bw"],
+	'in_signals': ()}])
+def test_extract_loci_raises_empty_signals(kwargs):
+	name = 'in_signals' if 'in_signals' in kwargs else 'signals'
+	with pytest.raises(ValueError, match="^{} must hold at least one".format(
+			name)):
+		extract_loci("tests/data/test.bed", "tests/data/test.fa", in_window=8,
+			out_window=10, **kwargs)
+
+
 def test_load_signals_raises_type():
 	for signal in (numpy.zeros(6), torch.zeros(6), 5):
 		with pytest.raises(ValueError, match="Signals must either be"):
