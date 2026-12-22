@@ -4880,23 +4880,31 @@ def test_extract_loci_signal_dtype_float32_reads_in_one_group(monkeypatch):
 	assert sizes == [4, 4]
 
 
-def test_extract_loci_signal_dtype_missing_chromosome_warns():
+def test_extract_loci_signal_dtype_missing_chromosome_warns(monkeypatch):
 	# A chromosome a bigWig lacks gives zeros and a warning for each
-	# locus, and zeros are stored exactly. test3.bw only has chr1.
+	# locus, and zeros are stored exactly, read as float32, straight into
+	# uint16, or in groups, each warning attributed to the same line of
+	# extract_loci. test3.bw only has chr1.
 	messages = []
-	for dtype in (numpy.float32, numpy.uint16):
+	for dtype, grouped in ((numpy.float32, False), (numpy.uint16, False),
+			(numpy.uint16, True)):
+		if grouped:
+			monkeypatch.setattr(tangermeme.io, "_read_figwig_as",
+				lambda *args: None)
+
 		with warnings.catch_warnings(record=True) as record:
 			warnings.simplefilter("always")
 			y = extract_loci("tests/data/test.bed", "tests/data/test.fa",
 				["tests/data/test3.bw"], in_window=8, out_window=10,
 				signal_dtype=dtype)[1]
-		messages.append(sorted(str(w.message) for w in record
-			if "not valid bigwig indexes" in str(w.message)))
+		messages.append(sorted((str(w.message), w.filename, w.lineno) for w
+			in record if "not valid bigwig indexes" in str(w.message)))
 		assert torch.equal(y[3:].double(), torch.zeros(2, 1, 10,
 			dtype=torch.float64))
 
-	assert messages[0] == messages[1]
+	assert messages[0] == messages[1] == messages[2]
 	assert len(messages[0]) == 2
+	assert messages[0][0][1] == tangermeme.io.__file__
 
 
 @pytest.mark.parametrize("dtype", [numpy.uint16, numpy.float16])

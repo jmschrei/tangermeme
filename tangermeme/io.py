@@ -912,8 +912,8 @@ def _cast_signal_values(values, out, n_jobs=1):
 		The array to store them in, of the same shape as `values`.
 
 	n_jobs: int, optional
-		The largest number of threads to use, or -1 for one per thread numba
-		allows. Default is 1.
+		The largest number of threads to use, or -1 for one per CPU this
+		process may run on. Default is 1.
 
 
 	Returns
@@ -1574,10 +1574,9 @@ def extract_loci(
 		file whose tracks float32 holds exactly, are read by figwig straight
 		into this dtype; other signals are read and stored a group of loci
 		at a time, so the float32 values of every locus are not held at once.
-		`min_counts` and
-		`max_counts` are measured on the values as read, so the same loci
-		are kept whatever the dtype. Default is numpy.float32, which returns
-		the values as read.
+		`min_counts` and `max_counts` are measured on the values as read, so
+		the same loci are kept whatever the dtype. Default is numpy.float32,
+		which returns the values as read.
 
 	in_signal_dtype: numpy dtype or str, optional
 		The same as `signal_dtype`, for the `in_signals`. Default is
