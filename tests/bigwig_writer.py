@@ -3,10 +3,9 @@
 
 """A bigWig writer for the tests, adapted from figwig's tests/writers.py.
 
-`write_raw_bigwig` lays a bigWig out exactly as given, including layouts that
-pybigtools' writer does not produce: varStep and fixedStep sections,
-uncompressed blocks, overlapping or unsorted intervals, and intervals that
-cover no base.
+`write_raw_bigwig` lays a bigWig out exactly as given, including varStep and
+fixedStep sections, uncompressed blocks, overlapping or unsorted intervals,
+intervals that cover no base, and infinite values.
 """
 
 import zlib

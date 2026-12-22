@@ -509,8 +509,7 @@ def test_extract_and_filter_chrom_bigwig_shorter_chrom(match_bigwig):
 
 
 def test_extract_and_filter_chrom_bigwig_missing_chrom(match_bigwig):
-	# A chromosome the bigWig lacks has no windows to draw from. This used to
-	# raise the KeyError of pybigtools.
+	# A chromosome the bigWig lacks has no windows to draw from.
 	path, _ = match_bigwig
 	assert _extract_and_filter_chrom("tests/data/test.fa", "chr3", 10, 4,
 		bigwig=path, signal_threshold=1e9) == {}
@@ -521,7 +520,6 @@ def test_extract_matching_loci_bigwig_no_filter(tmp_path, in_window,
 	out_window):
 	# With 1.0 at every base, a large signal_beta puts the threshold above
 	# every window's signal, so the loci match those drawn without a bigWig.
-	# With pybigtools 0.2.5 every count was NaN and no loci were returned.
 	import figwig
 
 	sizes = {'chr1': 284, 'chr2': 211, 'chr4': 240, 'chr6': 80}
