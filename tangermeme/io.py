@@ -573,7 +573,8 @@ def _nan_to_num_rows(values, block_size=2**20, n_jobs=1):
 	return values
 
 
-def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True):
+def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True,
+	stacklevel=3):
 	"""An internal function for extracting signal from many loci.
 
 	The bigWigs opened with figwig are read together in one call on `n_jobs`
@@ -607,6 +608,10 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True):
 	warn: bool, optional
 		Whether to give the TangermemeWarnings for chromosomes a signal does
 		not have. Default is True.
+
+	stacklevel: int, optional
+		The `stacklevel` of those warnings, which attributes them to
+		`extract_loci`. Default is 3, for a call from `extract_loci`.
 
 
 	Returns
@@ -655,7 +660,7 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True):
 				signals[j], chroms, starts, width, n_jobs, threads)
 
 	_warn_absent([signals[j] for j in sorted(readers + files)], chroms, starts,
-		width)
+		width, stacklevel)
 
 	others = [j for j in range(len(signals)) if j not in readers and j not in
 		files]
@@ -667,17 +672,22 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True):
 	return values
 
 
-def _warn_absent(signals, chroms, starts, width):
+def _warn_absent(signals, chroms, starts, width, stacklevel=3):
 	"""Give a TangermemeWarning for each locus on a chromosome that one of
-	`signals`, figwig readers, does not have."""
+	`signals`, figwig readers, does not have, attributed to the caller
+	`stacklevel` frames up, `extract_loci`."""
 
+	names, index = numpy.unique(chroms, return_inverse=True)
 	for signal in signals:
 		kind = "bigwig" if isinstance(signal, figwig.BigWigReader) else "figwig"
-		absent = ~numpy.isin(chroms, list(signal.chrom_sizes))
-		for i in numpy.nonzero(absent)[0]:
+		has = numpy.array([name in signal.chrom_sizes for name in names], bool)
+		if has.all():
+			continue
+
+		for i in numpy.nonzero(~has[index])[0]:
 			warnings.warn(f"{chroms[i]} {starts[i]} {starts[i] + width} not "
 				f"valid {kind} indexes. Using zeros instead.", TangermemeWarning,
-				stacklevel=3)
+				stacklevel=stacklevel)
 
 
 def _read_figwig(reader, chroms, starts, width, n_jobs, threads):
@@ -991,10 +1001,8 @@ def _read_figwig_as(signals, chroms, starts, width, n_jobs, dtype):
 	"""
 
 	if all(isinstance(signal, figwig.BigWigReader) for signal in signals):
-		values = numpy.empty((len(starts), len(signals), width), dtype=dtype)
 		read = lambda: figwig.read_bigwig(signals, chroms, starts, width,
-			out=values, n_jobs=n_jobs, oob=0.0, dtype=dtype, cast='round',
-			return_counts=True)
+			n_jobs=n_jobs, oob=0.0, dtype=dtype, cast='round', return_counts=True)
 	elif len(signals) == 1 and isinstance(signals[0], figwig.FigWigReader) and \
 			all(track['dtype'] in _FLOAT32_EXACT for track in signals[0].tracks):
 		read = lambda: signals[0].read(chroms, starts, width, dtype=dtype,
@@ -1015,7 +1023,7 @@ def _read_figwig_as(signals, chroms, starts, width, n_jobs, dtype):
 	if dtype.kind == "f":
 		n_capped += _finite_rows(values, n_jobs)
 
-	_warn_absent(signals, chroms, starts, width)
+	_warn_absent(signals, chroms, starts, width, stacklevel=4)
 	return values, n_capped, n_rounded
 
 
@@ -1032,7 +1040,14 @@ def _finite_rows(values, n_jobs=1, block_size=2**20):
 
 	def finite_block(i):
 		block = flat[i:i+block_size]
-		if numpy.isfinite(block).all():
+		# numpy's float16 isfinite is about ten times slower than testing for
+		# the exponent bits a float16 NaN or infinity has set.
+		if half:
+			finite = not ((block.view(numpy.uint16) & 0x7C00) == 0x7C00).any()
+		else:
+			finite = numpy.isfinite(block).all()
+
+		if finite:
 			return 0
 		n_inf = int(numpy.isinf(block).sum()) if half else 0
 		numpy.nan_to_num(block, copy=False, posinf=big, neginf=-big)
@@ -1066,7 +1081,8 @@ def _extract_signals_as(signals, chroms, starts, width, n_jobs, dtype):
 	"""
 
 	if dtype == numpy.float32:
-		return _extract_signals(signals, chroms, starts, width, n_jobs), 0, 0
+		return _extract_signals(signals, chroms, starts, width, n_jobs,
+			stacklevel=4), 0, 0
 
 	read = _read_figwig_as(signals, chroms, starts, width, n_jobs, dtype)
 	if read is not None:
@@ -1078,7 +1094,7 @@ def _extract_signals_as(signals, chroms, starts, width, n_jobs, dtype):
 	size = max(1, _CAST_VALUES // max(1, values[:1].size))
 	for c in range(0, len(starts), size):
 		capped, rounded = _cast_signal_values(_extract_signals(signals,
-			chroms[c:c+size], starts[c:c+size], width, n_jobs),
+			chroms[c:c+size], starts[c:c+size], width, n_jobs, stacklevel=4),
 			values[c:c+size], n_jobs=n_jobs)
 		n_capped += capped
 		n_rounded += rounded
