@@ -106,3 +106,6 @@ markers = [
     "cmd: tests that invoke command-line entry points",
     "gpu: tests that run on GPU (auto-skipped when CUDA is unavailable)",
 ]
+
+[tool.hatch.metadata]
+allow-direct-references = true
