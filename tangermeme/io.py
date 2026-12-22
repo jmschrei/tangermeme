@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import re
 import csv
 import sys
 import mmap
@@ -653,13 +654,8 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True):
 			values[:, firsts[j]:firsts[j] + n_channels[j]] = _read_figwig(
 				signals[j], chroms, starts, width, n_jobs, threads)
 
-	for j in sorted(readers + files):
-		kind = "bigwig" if j in readers else "figwig"
-		absent = ~numpy.isin(chroms, list(signals[j].chrom_sizes))
-		for i in numpy.nonzero(absent)[0]:
-			warnings.warn(f"{chroms[i]} {starts[i]} {starts[i] + width} not "
-				f"valid {kind} indexes. Using zeros instead.", TangermemeWarning,
-				stacklevel=2)
+	_warn_absent([signals[j] for j in sorted(readers + files)], chroms, starts,
+		width)
 
 	others = [j for j in range(len(signals)) if j not in readers and j not in
 		files]
@@ -669,6 +665,19 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True):
 				in others], str(chrom), start, start + width)
 
 	return values
+
+
+def _warn_absent(signals, chroms, starts, width):
+	"""Give a TangermemeWarning for each locus on a chromosome that one of
+	`signals`, figwig readers, does not have."""
+
+	for signal in signals:
+		kind = "bigwig" if isinstance(signal, figwig.BigWigReader) else "figwig"
+		absent = ~numpy.isin(chroms, list(signal.chrom_sizes))
+		for i in numpy.nonzero(absent)[0]:
+			warnings.warn(f"{chroms[i]} {starts[i]} {starts[i] + width} not "
+				f"valid {kind} indexes. Using zeros instead.", TangermemeWarning,
+				stacklevel=3)
 
 
 def _read_figwig(reader, chroms, starts, width, n_jobs, threads):
@@ -960,13 +969,90 @@ def _warn_signal_cast(name, dtype, n_capped, n_rounded):
 		TangermemeWarning, stacklevel=3)
 
 
+# The track dtypes of a figwig file whose every value float32 holds, so that
+# figwig storing them in another dtype gives what storing their float32
+# values would.
+_FLOAT32_EXACT = ('uint8', 'int8', 'uint16', 'int16', 'float32')
+
+# The start of the error figwig gives for NaN read into an integer dtype.
+_FIGWIG_NAN = r"\d+ values read are NaN"
+
+
+def _read_figwig_as(signals, chroms, starts, width, n_jobs, dtype):
+	"""`_extract_signals_as` for a list of bigWigs opened with figwig or one
+	figwig file whose tracks float32 holds, which figwig reads straight into
+	`dtype`, or None for any other `signals` or a NaN read into an integer
+	dtype, which `_extract_signals_as` reads in groups instead.
+
+	figwig caps and rounds as `_cast_signal_values` does. Past a
+	chromosome's end is zero, as is NaN, and an infinity is the largest
+	finite float32 of its sign, capped and counted for float16, as
+	`_extract_signals` and `_cast_signal_values` give them.
+	"""
+
+	if all(isinstance(signal, figwig.BigWigReader) for signal in signals):
+		values = numpy.empty((len(starts), len(signals), width), dtype=dtype)
+		read = lambda: figwig.read_bigwig(signals, chroms, starts, width,
+			out=values, n_jobs=n_jobs, oob=0.0, dtype=dtype, cast='round',
+			return_counts=True)
+	elif len(signals) == 1 and isinstance(signals[0], figwig.FigWigReader) and \
+			all(track['dtype'] in _FLOAT32_EXACT for track in signals[0].tracks):
+		read = lambda: signals[0].read(chroms, starts, width, dtype=dtype,
+			n_jobs=n_jobs, absent='zero', cast='round', return_counts=True)
+	else:
+		return None
+
+	try:
+		with warnings.catch_warnings():
+			warnings.filterwarnings("ignore", message=_FIGWIG_ABSENT_CHROMS,
+				category=UserWarning)
+			values, n_capped, n_rounded = read()
+	except ValueError as error:
+		if re.match(_FIGWIG_NAN, str(error)):
+			return None
+		raise
+
+	if dtype.kind == "f":
+		n_capped += _finite_rows(values, n_jobs)
+
+	_warn_absent(signals, chroms, starts, width)
+	return values, n_capped, n_rounded
+
+
+def _finite_rows(values, n_jobs=1, block_size=2**20):
+	"""Replace NaN in float `values` with zero and each infinity with the
+	largest finite float32 of its sign, or of float16 for a float16 array,
+	in place, in blocks on up to `n_jobs` threads; returns the number of
+	infinities in a float16 array, which are capped, and otherwise 0."""
+
+	half = values.dtype == numpy.float16
+	big = numpy.finfo(numpy.float16 if half else numpy.float32).max
+	flat = values.reshape(-1)
+	blocks = range(0, flat.size, block_size)
+
+	def finite_block(i):
+		block = flat[i:i+block_size]
+		if numpy.isfinite(block).all():
+			return 0
+		n_inf = int(numpy.isinf(block).sum()) if half else 0
+		numpy.nan_to_num(block, copy=False, posinf=big, neginf=-big)
+		return n_inf
+
+	threads = _cpu_count() if n_jobs == -1 else int(n_jobs)
+	if threads > 1 and len(blocks) >= _NAN_TO_NUM_MIN_BLOCKS:
+		with ThreadPoolExecutor(min(threads, len(blocks))) as pool:
+			return sum(pool.map(finite_block, blocks))
+	return sum(map(finite_block, blocks))
+
+
 def _extract_signals_as(signals, chroms, starts, width, n_jobs, dtype):
 	"""`_extract_signals`, stored in `dtype`.
 
 	Float32, which `_extract_signals` gives, is returned as it gives it.
-	Any other dtype is read a group of loci at a time and each group stored
-	in the returned array, so the float32 values of every locus are never
-	held at once.
+	bigWigs and figwig files that `_read_figwig_as` takes are read straight
+	into `dtype`. Other signals are read a group of loci at a time and each
+	group stored in the returned array, so the float32 values of every
+	locus are never held at once.
 
 
 	Returns
@@ -981,6 +1067,10 @@ def _extract_signals_as(signals, chroms, starts, width, n_jobs, dtype):
 
 	if dtype == numpy.float32:
 		return _extract_signals(signals, chroms, starts, width, n_jobs), 0, 0
+
+	read = _read_figwig_as(signals, chroms, starts, width, n_jobs, dtype)
+	if read is not None:
+		return read
 
 	values = numpy.empty((len(starts), sum(_signal_channels(signals)), width),
 		dtype=dtype)
@@ -1464,9 +1554,11 @@ def extract_loci(
 		for a float dtype. When any value is changed, a TangermemeWarning
 		gives the number capped and the number rounded. Read counts, which
 		are whole numbers of at least zero, are held exactly by numpy.uint16
-		up to 65,535 in half the memory of float32. A dtype other than
-		float32 is read and stored a group of loci at a time, so the float32
-		values of every locus are not held at once. `min_counts` and
+		up to 65,535 in half the memory of float32. bigWigs, and a figwig
+		file whose tracks float32 holds exactly, are read by figwig straight
+		into this dtype; other signals are read and stored a group of loci
+		at a time, so the float32 values of every locus are not held at once.
+		`min_counts` and
 		`max_counts` are measured on the values as read, so the same loci
 		are kept whatever the dtype. Default is numpy.float32, which returns
 		the values as read.

@@ -51,8 +51,9 @@ lacks gives zeros and a `TangermemeWarning` per locus, as with a bigWig.
 - `return_packed=True` packs each chunk as it is read, so the full one-hot
   is never held; four-letter alphabets only.
 - `signal_dtype=numpy.uint16` (and `in_signal_dtype`) stores read counts in
-  half the memory, exact up to 65,535; values are read as float32 a group of
-  loci at a time and stored. A value the dtype cannot hold is capped to its
+  half the memory, exact up to 65,535. bigWigs, and a figwig file whose tracks
+  float32 holds exactly, are read by figwig straight into the dtype; other
+  signals as float32 a group of loci at a time, then stored. A value the dtype cannot hold is capped to its
   range or rounded to the nearest value it holds, with a `TangermemeWarning`
   counting both: normalized (fractional) tracks lose precision in an integer
   dtype, so keep them float32. `min_counts`/`max_counts` use the values as

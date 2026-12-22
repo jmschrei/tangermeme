@@ -4679,6 +4679,82 @@ def test_extract_loci_signal_dtype_pybigtools(special_paths):
 	assert y.numpy().tobytes() == _reference_cast(y32, numpy.uint16)[0].tobytes()
 
 
+# Values that test the direct figwig reads against the documented rule: NaN,
+# infinities, ties, the ends of uint16 and float16, and, in a float64 track,
+# values that float32 rounds before they are stored.
+EDGE_VALUES = numpy.array([numpy.nan, numpy.inf, -numpy.inf, 2.5, 2.5000002,
+	0.1, -3, 65519, 70000, 1e10, 2.5000000001, 1e300, 0.49999999999])
+
+
+@pytest.fixture(scope="module")
+def edge_paths(tmp_path_factory):
+	# EDGE_VALUES repeated over chr7 as a bigWig, written by pybigtools, which
+	# keeps infinities, and as a figwig file with a float32 track and as one
+	# with a float64 track, with the infinities of each type as 0, which a
+	# figwig file does not hold.
+	path = tmp_path_factory.mktemp("edge")
+	values = numpy.resize(EDGE_VALUES, 2000)
+	bigwig = str(path / "edge.bw")
+	writer = pybigtools.open(bigwig, 'w')
+	writer.write({'chr7': len(values)}, [('chr7', i, i + 1, float(numpy.float32(
+		v))) for i, v in enumerate(values)])
+	paths = {'bigwig': bigwig}
+	for dtype in ('float32', 'float64'):
+		with numpy.errstate(over='ignore'), warnings.catch_warnings():
+			# The writer's float32 summaries overflow on 1e300 too.
+			warnings.simplefilter("ignore", RuntimeWarning)
+			track = values.astype(dtype)
+			track[numpy.isinf(track)] = 0
+			paths[dtype] = str(path / "edge{}.fw".format(dtype))
+			with figwig.FigWigWriter(paths[dtype], {'chr7': len(values)}, [{
+					'name': 'edge', 'dtype': dtype}], tile=64) as writer:
+				writer.write('chr7', [0], track[None, None])
+	return paths
+
+
+@pytest.mark.parametrize("kind, direct", [('bigwig', True), ('float32', True),
+	('float64', False)])
+@pytest.mark.parametrize("dtype", [numpy.uint8, numpy.uint16, numpy.int16,
+	numpy.int64, numpy.float16, numpy.float64])
+def test_extract_loci_signal_dtype_figwig_reads(edge_paths, monkeypatch, kind,
+	direct, dtype):
+	# bigWigs, and figwig files whose tracks float32 holds, are read by
+	# figwig straight into the dtype, with no float32 read; a float64 track,
+	# and NaN read into an integer dtype, are read as float32 and stored. All
+	# give what storing the float32 values gives, with the same counts.
+	loci = pandas.DataFrame({'chrom': ['chr7'] * 3, 'start': [100, 700, 1300],
+		'end': [140, 740, 1340]})
+	kwargs = dict(in_window=8, out_window=40)
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", TangermemeWarning)
+		y32 = extract_loci(loci, "tests/data/test.fa", [edge_paths[kind]],
+			**kwargs)[1]
+
+	calls = []
+	extract_signals = tangermeme.io._extract_signals
+	monkeypatch.setattr(tangermeme.io, "_extract_signals", lambda *args,
+		**kw: calls.append(1) or extract_signals(*args, **kw))
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		y = extract_loci(loci, "tests/data/test.fa", [edge_paths[kind]],
+			signal_dtype=dtype, **kwargs)[1]
+
+	expected, n_capped, n_rounded = _reference_cast(y32, dtype)
+	assert y.numpy().tobytes() == expected.tobytes()
+	record = _cast_warnings(record)
+	if n_capped or n_rounded:
+		assert len(record) == 1
+		message = str(record[0].message)
+		assert "{} values outside".format(n_capped) in message
+		assert "{} values inside it were rounded".format(n_rounded) in message
+	else:
+		assert record == []
+
+	# The float32 track holds NaN, which an integer dtype reads as float32.
+	nan_into_integer = kind == 'float32' and numpy.dtype(dtype).kind in "iu"
+	assert (len(calls) == 0) == (direct and not nan_into_integer)
+
+
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 @pytest.mark.parametrize("kwargs", [
 	{},
@@ -4789,7 +4865,7 @@ def test_extract_loci_signal_dtype_in_groups(monkeypatch, cast_values, dtype):
 
 
 def test_extract_loci_signal_dtype_float32_reads_in_one_group(monkeypatch):
-	# Float32 is read as it was, in one call however small the groups.
+	# Float32 is read in one call however small the groups.
 	sizes = []
 	original = tangermeme.io._extract_signals
 
@@ -4805,7 +4881,7 @@ def test_extract_loci_signal_dtype_float32_reads_in_one_group(monkeypatch):
 
 
 def test_extract_loci_signal_dtype_missing_chromosome_warns():
-	# A chromosome a bigWig lacks still gives zeros and a warning for each
+	# A chromosome a bigWig lacks gives zeros and a warning for each
 	# locus, and zeros are stored exactly. test3.bw only has chr1.
 	messages = []
 	for dtype in (numpy.float32, numpy.uint16):
