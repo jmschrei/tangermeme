@@ -562,12 +562,12 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True,
 
 	The bigWigs opened with figwig are read together in one call on `n_jobs`
 	threads, each figwig file in one call of its own on `n_jobs` threads, and
-	dicts one locus at a time by `_extract_locus_signal`. A figwig file gives a channel for each track its
-	reader holds, in the reader's order, and every other signal gives one. A
-	locus on a chromosome that a bigWig or figwig file does not have is zero
-	and gives a TangermemeWarning, as it does in `_extract_locus_signal`. A
-	file that figwig does not read, such as one with a corrupt data block,
-	raises figwig's ValueError.
+	dicts one locus at a time by `_extract_locus_signal`. A figwig file gives
+	a channel for each track its reader holds, in the reader's order, and
+	every other signal gives one. A locus on a chromosome that a bigWig or
+	figwig file does not have is zero and gives a TangermemeWarning, as it
+	does in `_extract_locus_signal`. A file that figwig does not read, such
+	as one with a corrupt data block, raises figwig's ValueError.
 
 
 	Parameters

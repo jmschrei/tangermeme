@@ -2808,6 +2808,7 @@ LAYOUTS = ["short_chrom", "special_values", "absent_chrom",
 # The layouts figwig raises for, at least for windows across the defect.
 FIGWIG_RAISES = ("overlapping",)
 
+
 def _layout(name, rng):
 	"""The chromosome lengths and bedGraph sections of one layout, and the
 	values it holds by chromosome, NaN where it has none, or None for a
