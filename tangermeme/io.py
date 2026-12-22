@@ -330,8 +330,6 @@ def _load_signals(signals, name="signals"):
 	dictionary where the keys are chromosome names and the values are numpy
 	arrays of values across the chromosome. The keys of a dictionary are
 	coerced to strings so that they match the chromosome names of the loci.
-	A bigwig file opened with `pybigtools.open` is used as is, with a
-	FutureWarning, until tangermeme 1.9.0.
 
 
 	Parameters
@@ -348,8 +346,8 @@ def _load_signals(signals, name="signals"):
 	Returns
 	-------
 	_signals: list
-		A list of figwig.BigWigReader objects, figwig.FigWigReader objects,
-		bigwig files opened with pybigtools, or dictionaries of numpy arrays.
+		A list of figwig.BigWigReader objects, figwig.FigWigReader objects, or
+		dictionaries of numpy arrays.
 	"""
 
 	if signals is None:
@@ -378,17 +376,6 @@ def _load_signals(signals, name="signals"):
 				signal = figwig.BigWigReader(path)
 		elif isinstance(signal, (figwig.BigWigReader, figwig.FigWigReader)):
 			pass
-		elif type(signal).__module__ == "pybigtools":
-			warnings.warn("Signal {} is a bigwig opened with pybigtools, which "
-				"is deprecated and will not be accepted from tangermeme 1.9.0; "
-				"pass its path or a figwig.BigWigReader.".format(i),
-				FutureWarning, stacklevel=3)
-
-			# Reading values from a bigBed panics in pybigtools, which raises
-			# an exception that is not an Exception.
-			if getattr(signal, "is_bigbed", False):
-				raise ValueError("Signals must be bigWig files, but signal {} is "
-					"a bigBed file opened with pybigtools.".format(i))
 		elif not isinstance(signal, dict):
 			raise ValueError("Signals must either be filenames, bigWigs " +
 				"opened with figwig.BigWigReader, figwig files opened with " +
@@ -440,10 +427,9 @@ def _extract_locus_signal(signals, chrom, start, end):
 
 	Parameters
 	----------
-	signals: list of dictionaries or bigwig files opened with pybigtools
+	signals: list of dictionaries
 		A list of dictionaries where the keys are chromosomes and the values
-		are the signal at each position in the chromosome, or bigwig files
-		opened with `pybigtools.open`, whose `values` method is called.
+		are the signal at each position in the chromosome.
 
 	chrom: str
 		The name of the chromosome. Must be a key in the signals.
@@ -475,26 +461,15 @@ def _extract_locus_signal(signals, chrom, start, end):
 	values = []
 	for i, signal in enumerate(signals):
 		# A dict reads as zeros where it has no values, as a bigwig does.
-		if isinstance(signal, dict):
-			if chrom not in signal:
-				warnings.warn(f"{chrom} is not in the signal dictionary. "
-					"Using zeros instead.", TangermemeWarning, stacklevel=2)
-				values_ = numpy.zeros(end-start, dtype=numpy.float32)
-			else:
-				values_ = numpy.array(signal[chrom][start:end],
-					dtype=numpy.float32)
-
-				if len(values_) < end - start:
-					values_ = numpy.pad(values_, (0, end - start - len(values_)))
+		if chrom not in signal:
+			warnings.warn(f"{chrom} is not in the signal dictionary. "
+				"Using zeros instead.", TangermemeWarning, stacklevel=2)
+			values_ = numpy.zeros(end-start, dtype=numpy.float32)
 		else:
-			try:
-				values_ = numpy.array(signal.values(chrom, start, end), dtype=numpy.float32)
-			except (RuntimeError, ValueError, KeyError):
-				warnings.warn(
-					f"{chrom} {start} {end} not valid bigwig indexes. "
-					"Using zeros instead.", TangermemeWarning, stacklevel=2)
-				values_ = numpy.zeros(end-start, dtype=numpy.float32)
-				
+			values_ = numpy.array(signal[chrom][start:end], dtype=numpy.float32)
+			if len(values_) < end - start:
+				values_ = numpy.pad(values_, (0, end - start - len(values_)))
+
 		values_ = numpy.nan_to_num(values_)
 		values.append(values_)
 
@@ -587,8 +562,7 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True,
 
 	The bigWigs opened with figwig are read together in one call on `n_jobs`
 	threads, each figwig file in one call of its own on `n_jobs` threads, and
-	dicts and bigWigs opened with pybigtools one locus at a time by
-	`_extract_locus_signal`. A figwig file gives a channel for each track its
+	dicts one locus at a time by `_extract_locus_signal`. A figwig file gives a channel for each track its
 	reader holds, in the reader's order, and every other signal gives one. A
 	locus on a chromosome that a bigWig or figwig file does not have is zero
 	and gives a TangermemeWarning, as it does in `_extract_locus_signal`. A
@@ -598,7 +572,7 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True,
 
 	Parameters
 	----------
-	signals: list of figwig readers, pybigtools bigwigs or dicts
+	signals: list of figwig readers or dicts
 		A list of signals as returned by `_load_signals`.
 
 	chroms: numpy.ndarray of str, shape=(n,)
@@ -1455,13 +1429,11 @@ def extract_loci(
 		infinities become the largest finite float32 of the same sign. The
 		bigwig and figwig files are read by figwig on `n_jobs` threads, and
 		a path is told to be a figwig file by its first bytes rather than its
-		extension. Only local files are read,
-		so a URL raises a ValueError, and a file figwig does not read, such as
-		a bigBed or a bigwig with unsorted or overlapping intervals, raises
-		figwig's error. A bigwig opened with `pybigtools.open` is deprecated:
-		it is read one locus at a time, with a FutureWarning, until tangermeme
-		1.9.0. If None, no signal tensor is returned, and an empty list
-		raises a ValueError. Default is None.
+		extension. Only local files are read, so a URL raises a ValueError,
+		and a file figwig does not read, such as a bigBed or a bigwig with
+		unsorted or overlapping intervals, raises figwig's error. If None, no
+		signal tensor is returned, and an empty list raises a ValueError.
+		Default is None.
 
 	in_signals: list or None, optional
 		The same as `signals`, but extracted using the input window rather

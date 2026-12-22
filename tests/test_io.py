@@ -14,7 +14,6 @@ import warnings
 
 import figwig
 import pyfaidx
-import pybigtools
 
 import tangermeme.io
 import tangermeme.utils
@@ -433,15 +432,6 @@ def test_load_signals_dict():
 	assert isinstance(bw[0], dict)
 
 
-def test_load_signals_bbiread():
-	bw = pybigtools.open("tests/data/test.bw")
-	with pytest.warns(FutureWarning, match="pybigtools"):
-		signals = _load_signals([bw])
-
-	assert len(signals) == 1
-	assert signals[0] is bw
-
-
 def test_load_signals_mixed():
 	signal = {'chr1': numpy.zeros(6)}
 	bw = _load_signals(("tests/data/test.bw", signal))
@@ -494,22 +484,14 @@ def test_load_signals_raises_dict_values():
 
 
 @pytest.fixture
-def bigbed(tmp_path):
-	path = str(tmp_path / "peaks.bigBed")
-	pybigtools.open(path, "w").write({'chr1': 284, 'chr2': 211},
-		iter([('chr1', 10, 50, 'a\t0\t+'), ('chr2', 20, 80, 'b\t0\t-')]))
-	return path
+def bigbed():
+	# Two intervals on chr1 and chr2 of tests/data/test.fa.
+	return "tests/data/test.bigBed"
 
 
 def test_load_signals_raises_bigbed(bigbed):
-	# Reading values from a bigBed opened with pybigtools used to panic with a
-	# pyo3 PanicException, which is not an Exception.
 	with pytest.raises(ValueError, match="bigBed"):
 		_load_signals(["tests/data/test.bw", bigbed])
-
-	with pytest.warns(FutureWarning), pytest.raises(ValueError,
-			match="signal 1 is a bigBed"):
-		_load_signals(["tests/data/test.bw", pybigtools.open(bigbed)])
 
 
 @pytest.mark.parametrize("which", ["signals", "in_signals"])
@@ -628,62 +610,46 @@ def test_load_exclusion_zones_inputs(tmp_path):
 ##
 
 
-def test_extract_locus_signal_single():
-	bw = pybigtools.open("tests/data/test.bw")
-	signal = _extract_locus_signal([bw], 'chr1', 3, 14)
+def _read_windows(paths, chrom, start, end):
+	return _extract_signals(_load_signals(paths), numpy.array([chrom]),
+		numpy.array([start]), end - start, 1)[0]
 
-	assert len(signal) == 1
-	assert signal[0].shape == (11,)
 
-	assert isinstance(signal, list)
-	assert isinstance(signal[0], numpy.ndarray)
+def test_extract_signals_bigwig_single():
+	signal = _read_windows(["tests/data/test.bw"], 'chr1', 3, 14)
 
+	assert signal.dtype == numpy.float32
+	assert signal.shape == (1, 11)
 	assert_array_almost_equal(signal, [[0.897452, 0.928617, 1.562161, 0.662164,
 		1.387003, 0.963338, 1.988053, 1.373694, 1.417226, 1.202522, 0.829855]])
 
-	signal = _extract_locus_signal([bw], 'chr2', 16, 30)
+	signal = _read_windows(["tests/data/test.bw"], 'chr2', 16, 30)
 
-	assert len(signal) == 1
-	assert signal[0].shape == (14,)
-
-	assert isinstance(signal, list)
-	assert isinstance(signal[0], numpy.ndarray)
-
+	assert signal.shape == (1, 14)
 	assert_array_almost_equal(signal, [[0.029941, 0.262425, 0.636352, 0.368483,
 		1.263775, 1.253909, 1.099941, 1.176394, 2.038911, 0.193013, 0.367099,
 		0.987924, 0.60746 , 0.387713]])
 
 
-def test_extract_locus_signal_multi():
-	bw = pybigtools.open("tests/data/test.bw")
-	bw2 = pybigtools.open("tests/data/test2.bw")
-	signal = _extract_locus_signal([bw, bw2], 'chr1', 60, 67)
+def test_extract_signals_bigwig_multi():
+	paths = ["tests/data/test.bw", "tests/data/test2.bw"]
+	signal = _read_windows(paths, 'chr1', 60, 67)
 
-	assert len(signal) == 2
-	assert signal[0].shape == (7,)
-
-	assert isinstance(signal, list)
-	assert isinstance(signal[0], numpy.ndarray)
-
+	assert signal.shape == (2, 7)
 	assert_array_almost_equal(signal, [[1.375648, 0.055379, 1.975644, 0.353604,
 		0.106355, 0.151777, 1.656914], [0.070536, 1.10706 , 0.195981, 0.396659,
 		0.646639, 0.509053, 0.814386]])
 
-	signal = _extract_locus_signal([bw, bw2], 'chr2', 10, 15)
+	signal = _read_windows(paths, 'chr2', 10, 15)
 
-	assert len(signal) == 2
-	assert signal[0].shape == (5,)
-
-	assert isinstance(signal, list)
-	assert isinstance(signal[0], numpy.ndarray)
-
+	assert signal.shape == (2, 5)
 	assert_array_almost_equal(signal, [[2.127791, 0.102535, 0.436831, 0.434451,
 		0.895565], [0.331885, 1.177428, 0.475862, 0.340272, 0.873283]])
 
 
-def test_extract_locus_signal_nan():
-	bw = pybigtools.open("tests/data/test3.bw")
-	signal = _extract_locus_signal([bw], 'chr1', 0, 40)[0]
+def test_extract_signals_bigwig_nan():
+	# test3.bw has no values at some bases of chr1, which are zero.
+	signal = _read_windows(["tests/data/test3.bw"], 'chr1', 0, 40)[0]
 
 	assert not numpy.isnan(signal).any()
 
@@ -695,28 +661,24 @@ def test_extract_locus_signal_nan():
 		nan])
 
 
-def test_extract_locus_signal_raises_single():
-	bw = pybigtools.open("tests/data/test.bw")
-	assert_raises(ValueError, _extract_locus_signal, bw, 'chr1', 3, 14)
+def test_extract_locus_signal_raises_single(dict_signal):
+	assert_raises(ValueError, _extract_locus_signal, dict_signal, 'chr1', 3, 14)
 
 
-def test_extract_locus_signal_bigwig_past_chrom_end():
-	# pybigtools returns NaN past the end of a chromosome, which becomes 0.
-	bw = pybigtools.open("tests/data/test.bw")
-	signal = _extract_locus_signal([bw], 'chr1', 281, 286)[0]
+def test_extract_signals_bigwig_past_chrom_end():
+	# Past the end of a chromosome is zero.
+	signal = _read_windows(["tests/data/test.bw"], 'chr1', 281, 286)[0]
 
 	assert signal.shape == (5,)
 	assert_array_almost_equal(signal, [1.492186, 0.317799, 0.928506, 0, 0])
 
 
-def test_extract_locus_signal_bigwig_missing_chrom():
-	bw = pybigtools.open("tests/data/test.bw")
-
+def test_extract_signals_bigwig_missing_chrom():
 	with pytest.warns(TangermemeWarning, match="chr7"):
-		signal = _extract_locus_signal([bw], 'chr7', 3, 14)
+		signal = _read_windows(["tests/data/test.bw"], 'chr7', 3, 14)[0]
 
-	assert signal[0].dtype == numpy.float32
-	assert_array_almost_equal(signal[0], numpy.zeros(11))
+	assert signal.dtype == numpy.float32
+	assert_array_almost_equal(signal, numpy.zeros(11))
 
 
 def test_extract_locus_signal_dict(dict_signal):
@@ -756,18 +718,29 @@ SIGNAL_CHROMS = numpy.array(['chr1', 'chr1', 'chr2', 'chr1', 'chr3', 'chr6'])
 SIGNAL_STARTS = numpy.array([0, 274, 100, 280, 3, 72])
 
 
+def _reference_signal(path):
+	# The values of the bigWig at `path`, one of tests/data/test.bw,
+	# test2.bw and test3.bw, at every base of each chromosome it has, NaN
+	# where it has none, as a dict signal. They were decoded by pybigtools
+	# 0.3.0, a bigWig reader that shares no code with figwig.
+	name = os.path.basename(path)[:-len(".bw")]
+	values = numpy.load("tests/data/test_bigwig_values.npz")
+	return {key.split("/")[1]: values[key] for key in values.files
+		if key.split("/")[0] == name}
+
+
 def _per_locus_signals(paths, width):
-	signals = [pybigtools.open(path) for path in paths]
-	return numpy.array([_extract_locus_signal(signals, chrom, start,
-		start + width) for chrom, start in zip(SIGNAL_CHROMS, SIGNAL_STARTS)])
+	signals = [_reference_signal(path) for path in paths]
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", TangermemeWarning)
+		return numpy.array([_extract_locus_signal(signals, chrom, start,
+			start + width) for chrom, start in zip(SIGNAL_CHROMS,
+			SIGNAL_STARTS)])
 
 
 def test_extract_signals_figwig():
 	paths = ["tests/data/test.bw", "tests/data/test2.bw", "tests/data/test3.bw"]
-
-	with warnings.catch_warnings(record=True) as record:
-		warnings.simplefilter("always")
-		expected = _per_locus_signals(paths, 8)
+	expected = _per_locus_signals(paths, 8)
 
 	with warnings.catch_warnings(record=True) as figwig_record:
 		warnings.simplefilter("always")
@@ -779,18 +752,18 @@ def test_extract_signals_figwig():
 	assert values.flags.c_contiguous
 	assert values.tobytes() == expected.tobytes()
 
-	# One warning per locus that test3.bw lacks, with the same message.
-	assert len(figwig_record) == 3
+	# One warning per locus that test3.bw lacks.
 	assert all(w.category is TangermemeWarning for w in figwig_record)
-	assert sorted(str(w.message) for w in figwig_record) == sorted(
-		str(w.message) for w in record)
+	assert sorted(str(w.message) for w in figwig_record) == [
+		"chr2 100 108 not valid bigwig indexes. Using zeros instead.",
+		"chr3 3 11 not valid bigwig indexes. Using zeros instead.",
+		"chr6 72 80 not valid bigwig indexes. Using zeros instead."]
 
 
 def test_extract_signals_mixed(dict_signal):
-	# figwig bigWigs, pybigtools bigWigs and dicts in one list each give the
-	# values they give alone.
+	# bigWigs on either side of a dict each give the values they give alone.
 	signals = [figwig.BigWigReader("tests/data/test.bw"), dict_signal,
-		pybigtools.open("tests/data/test2.bw")]
+		figwig.BigWigReader("tests/data/test2.bw")]
 
 	values = _extract_signals(signals, SIGNAL_CHROMS[:4], SIGNAL_STARTS[:4], 8,
 		1)
@@ -965,7 +938,7 @@ def test_extract_loci_odd_out_window_at_chrom_end():
 		'end':   [110, 210, 211],
 	})
 	fasta = "tests/data/test.fa"
-	bw = pybigtools.open("tests/data/test.bw")
+	chr2 = _reference_signal("tests/data/test.bw")['chr2']
 
 	X, y, mask = extract_loci(loci, fasta, ["tests/data/test.bw"],
 		in_window=4, out_window=11, return_mask=True)
@@ -973,8 +946,8 @@ def test_extract_loci_odd_out_window_at_chrom_end():
 	assert mask.tolist() == [True, True, False]
 	assert X.shape == (2, 4, 4)
 	assert y.shape == (2, 1, 11)
-	assert_array_almost_equal(y[0, 0], bw.values('chr2', 100, 111))
-	assert_array_almost_equal(y[1, 0], bw.values('chr2', 200, 211))
+	assert_array_almost_equal(y[0, 0], chr2[100:111])
+	assert_array_almost_equal(y[1, 0], chr2[200:211])
 
 
 @pytest.mark.parametrize("loci, fasta", [
@@ -1015,7 +988,7 @@ def test_extract_loci_seq_alphabet_tuple(loci_seqs):
 def test_interleave_loci_int_chroms(as_df):
 	# Genomes whose chromosomes are named "1", "2", etc. would otherwise get
 	# read in as integers by pandas and fail to match the string names used
-	# by pyfaidx/pybigtools.
+	# by pyfaidx and figwig.
 	loci = "tests/data/test_int.bed"
 	if as_df:
 		loci = pandas.read_csv(loci, delimiter='\t', index_col=False,
@@ -1419,19 +1392,18 @@ def test_extract_loci_contiguous(dict_sequences, loci_seqs, loci_signal, layout)
 
 
 def test_extract_loci_pre_opened_bigwigs(loci_signal):
-	# bigWigs opened with pybigtools are deprecated, and still read.
-	bws = [pybigtools.open("tests/data/test.bw"),
-		pybigtools.open("tests/data/test2.bw")]
+	bws = [figwig.BigWigReader("tests/data/test.bw"),
+		figwig.BigWigReader("tests/data/test2.bw")]
 
-	with pytest.warns(FutureWarning, match="pybigtools"):
-		X, y, controls = extract_loci("tests/data/test.bed",
-			"tests/data/test.fa", bws, bws, in_window=10, out_window=10)
+	X, y, controls = extract_loci("tests/data/test.bed", "tests/data/test.fa",
+		bws, bws, in_window=10, out_window=10)
 
 	assert_array_almost_equal(y, loci_signal)
 	assert_array_almost_equal(controls, loci_signal)
 
 	# The caller's bigWigs are left open.
-	assert_array_almost_equal(bws[0].values('chr1', 15, 25), loci_signal[0][0])
+	assert_array_almost_equal(bws[0].read('chr1', [15], 10)[0],
+		loci_signal[0][0])
 
 
 ###
@@ -1805,8 +1777,8 @@ def test_extract_loci_bigwig_missing_chrom_warns():
 	'out_window': 5}, {'min_counts': 10.0, 'return_mask': True},
 	{'max_counts': 12.0, 'target_idx': 1, 'n_loci': 2, 'return_mask': True}])
 def test_extract_loci_reads_bigwig_paths_with_figwig(monkeypatch, kwargs):
-	# bigWig paths are read by figwig and give the same values as bigWigs
-	# opened with pybigtools, which are read one locus at a time.
+	# bigWig paths are read by figwig and give the same values as their
+	# reference values given as dicts, which are read one locus at a time.
 	calls = []
 	read_bigwig = figwig.read_bigwig
 
@@ -1822,10 +1794,9 @@ def test_extract_loci_reads_bigwig_paths_with_figwig(monkeypatch, kwargs):
 		paths[::-1], n_jobs=3, **kwargs)
 	assert len(calls) > 0 and set(calls) == {3}
 
-	bws = [pybigtools.open(path) for path in paths]
-	with pytest.warns(FutureWarning, match="pybigtools"):
-		expected = extract_loci("tests/data/test.bed", "tests/data/test.fa",
-			bws, bws[::-1], **kwargs)
+	dicts = [_reference_signal(path) for path in paths]
+	expected = extract_loci("tests/data/test.bed", "tests/data/test.fa", dicts,
+		dicts[::-1], **kwargs)
 
 	for tensor, expected_tensor in zip(result, expected):
 		assert tensor.dtype == expected_tensor.dtype
@@ -2339,7 +2310,7 @@ def reference_genome(tmp_path_factory):
 		bigwigs.append(filename)
 
 	# The same tracks as varStep, fixedStep and uncompressed bedGraph
-	# sections, which pybigtools does not write, to read each kind against the
+	# sections, laid out by write_raw_bigwig, to read each kind against the
 	# reference.
 	layouts = {"varstep": [], "fixedstep": [], "uncompressed": []}
 	for t, track in enumerate(tracks):
@@ -2609,7 +2580,7 @@ def test_read_vcf_basic():
 	assert len(vcf) > 0
 
 	# read_vcf forces dtype=str, so chromosome names match the record names
-	# used by pyfaidx/pybigtools without any further coercion.
+	# used by pyfaidx and figwig without any further coercion.
 	assert all(isinstance(chrom, str) for chrom in vcf['CHROM'])
 	assert vcf['POS'].dtype == numpy.int64
 
@@ -2804,8 +2775,8 @@ def test_extract_loci_bed_header_lines(tmp_path):
 
 ##
 # bigWig layouts that reach tangermeme's own handling, each of which gives
-# what a dict of its values gives and what pybigtools gives, or raises where
-# figwig does not read it.
+# what a dict of its values gives, with a warning for each window on a
+# chromosome it lacks, or raises where figwig does not read it.
 ##
 
 
@@ -2836,13 +2807,6 @@ LAYOUTS = ["short_chrom", "special_values", "absent_chrom",
 
 # The layouts figwig raises for, at least for windows across the defect.
 FIGWIG_RAISES = ("overlapping",)
-
-# The layouts pybigtools reads with other values than the file holds, so
-# figwig is checked against the values written alone. pybigtools 0.2 gives
-# wrong values for a chromosome whose data blocks are out of order in the
-# index, which figwig reads since 0.2.0.
-PYBIGTOOLS_DIFFERS = ("unsorted_blocks",)
-
 
 def _layout(name, rng):
 	"""The chromosome lengths and bedGraph sections of one layout, and the
@@ -2939,10 +2903,41 @@ def _layout_call(loci, signal, config):
 		result = extract_loci(loci, "tests/data/test.fa", signals, in_signals,
 			**kwargs)
 
-	# A bigWig opened with pybigtools warns that it is deprecated.
-	messages = sorted((w.category.__name__, str(w.message)) for w in record
-		if w.category is not FutureWarning)
+	messages = sorted((w.category.__name__, str(w.message)) for w in record)
 	return result, messages
+
+
+def _as_bigwig_warnings(monkeypatch, call):
+	"""The result of `call`, which reads dict signals, and the warnings it
+	gives, with each warning for a chromosome a dict lacks replaced by the
+	one a bigWig without that chromosome gives, naming the window read."""
+
+	windows, depth = [], [0]
+	extract_signals = tangermeme.io._extract_signals
+
+	# A call with warn=False calls _extract_signals again, silenced, so only
+	# the outermost call is recorded.
+	def recording(signals, chroms, starts, width, *args, warn=True, **kwargs):
+		if warn and depth[0] == 0:
+			windows.extend((str(chrom), int(start), int(start) + width)
+				for chrom, start in zip(chroms, starts) for signal in signals
+				if isinstance(signal, dict) and str(chrom) not in signal)
+
+		depth[0] += 1
+		try:
+			return extract_signals(signals, chroms, starts, width, *args,
+				warn=warn, **kwargs)
+		finally:
+			depth[0] -= 1
+
+	with monkeypatch.context() as m:
+		m.setattr(tangermeme.io, "_extract_signals", recording)
+		result, messages = call()
+
+	messages = [m for m in messages if "is not in the signal dictionary" not in
+		m[1]] + [("TangermemeWarning", "{} {} {} not valid bigwig indexes. "
+		"Using zeros instead.".format(*window)) for window in windows]
+	return result, sorted(messages)
 
 
 @pytest.mark.parametrize("config", list(LAYOUT_CONFIGS))
@@ -2973,28 +2968,15 @@ def test_extract_loci_bigwig_layouts(layout_bigwigs, layout_loci, monkeypatch,
 
 	assert len(calls) > 0 and errors == []
 
-	if layout in PYBIGTOOLS_DIFFERS:
-		# Every chromosome of the loci is in the file, so nothing warns.
-		assert messages == []
-		for tensor in result:
-			assert tensor.is_contiguous()
-	else:
-		expected, expected_messages = _layout_call(layout_loci,
-			pybigtools.open(filename), config)
-		assert messages == expected_messages
-		for tensor, expected_tensor in zip(result, expected):
-			assert tensor.dtype == expected_tensor.dtype
-			assert tensor.is_contiguous()
-			assert tensor.numpy().tobytes() == expected_tensor.numpy().tobytes()
+	track = {chrom: v for chrom, v in values.items() if chrom in LAYOUT_CHROMS}
+	expected, expected_messages = _as_bigwig_warnings(monkeypatch,
+		lambda: _layout_call(layout_loci, track, config))
 
-	if values is not None:
-		track = {chrom: v for chrom, v in values.items() if chrom in
-			LAYOUT_CHROMS}
-		with warnings.catch_warnings():
-			warnings.simplefilter("ignore")
-			oracle, _ = _layout_call(layout_loci, track, config)
-		for tensor, oracle_tensor in zip(result, oracle):
-			assert tensor.numpy().tobytes() == oracle_tensor.numpy().tobytes()
+	assert messages == expected_messages
+	for tensor, expected_tensor in zip(result, expected):
+		assert tensor.dtype == expected_tensor.dtype
+		assert tensor.is_contiguous()
+		assert tensor.numpy().tobytes() == expected_tensor.numpy().tobytes()
 
 
 def _without_prefix(tmp_path):
@@ -3017,9 +2999,11 @@ def _without_prefix(tmp_path):
 
 
 @pytest.mark.parametrize("direction", ["bigwig", "fasta"])
-def test_extract_loci_chromosome_naming_mismatch(tmp_path, direction):
+def test_extract_loci_chromosome_naming_mismatch(tmp_path, monkeypatch,
+	direction):
 	# chr1 against 1, in either file: every locus is on a chromosome the
-	# bigWig lacks, so it is zero and warns once, as with pybigtools.
+	# bigWig lacks, so it is zero and warns once, as a dict without any
+	# chromosome is.
 	if direction == "bigwig":
 		signal, fasta, loci = _without_prefix(tmp_path), "tests/data/test.fa", \
 			"tests/data/test.bed"
@@ -3033,15 +3017,15 @@ def test_extract_loci_chromosome_naming_mismatch(tmp_path, direction):
 		loci[0] = loci[0].str[3:]
 		signal = "tests/data/test.bw"
 
-	results = []
-	for s in (signal, pybigtools.open(signal)):
+	def call(s):
 		with warnings.catch_warnings(record=True) as record:
 			warnings.simplefilter("always")
-			X, y = extract_loci(loci, fasta, [s], in_window=8, out_window=10)
-		results.append((X, y, sorted(str(w.message) for w in record)))
+			result = extract_loci(loci, fasta, [s], in_window=8, out_window=10)
+		return result, sorted((w.category.__name__, str(w.message)) for w in
+			record)
 
-	(X, y, messages), (X0, y0, messages0) = results
-	messages0 = [m for m in messages0 if "deprecated" not in m]
+	(X, y), messages = call(signal)
+	(X0, y0), messages0 = _as_bigwig_warnings(monkeypatch, lambda: call({}))
 	assert torch.equal(X, X0) and torch.equal(y, y0)
 	assert torch.equal(y, torch.zeros(5, 1, 10))
 	assert messages == messages0
@@ -3054,10 +3038,10 @@ def test_extract_loci_chromosome_naming_mismatch(tmp_path, direction):
 	{'min_counts': 0.0, 'target_idx': 3, 'max_jitter': 2}])
 def test_extract_loci_mixed_signal_kinds(dict_signal, kwargs):
 	# A path, a pathlib.Path, a figwig reader and a dict give what the same
-	# signals give when every bigWig is opened with pybigtools.
-	def signals(opened):
-		if opened:
-			return [pybigtools.open("tests/data/test{}.bw".format(k)) for k in
+	# signals give when each bigWig is given as its reference values.
+	def signals(reference):
+		if reference:
+			return [_reference_signal("tests/data/test{}.bw".format(k)) for k in
 				("", "2", "3")] + [dict_signal]
 		return ["tests/data/test.bw", pathlib.Path("tests/data/test2.bw"),
 			figwig.BigWigReader("tests/data/test3.bw"), dict_signal]
@@ -3065,10 +3049,9 @@ def test_extract_loci_mixed_signal_kinds(dict_signal, kwargs):
 	result = extract_loci("tests/data/test.bed", "tests/data/test.fa",
 		signals(False), signals(False)[::-1], in_window=8, out_window=10,
 		**kwargs)
-	with pytest.warns(FutureWarning):
-		expected = extract_loci("tests/data/test.bed", "tests/data/test.fa",
-			signals(True), signals(True)[::-1], in_window=8, out_window=10,
-			**kwargs)
+	expected = extract_loci("tests/data/test.bed", "tests/data/test.fa",
+		signals(True), signals(True)[::-1], in_window=8, out_window=10,
+		**kwargs)
 
 	for tensor, expected_tensor in zip(result, expected):
 		assert tensor.numpy().tobytes() == expected_tensor.numpy().tobytes()
@@ -3076,17 +3059,14 @@ def test_extract_loci_mixed_signal_kinds(dict_signal, kwargs):
 
 def test_extract_loci_in_signals_missing_chrom_warns_in_input_windows():
 	# in_signals warn with the input window of each locus on a chromosome
-	# they lack, once per locus, as with pybigtools. test3.bw only has chr1.
-	results = []
-	for signal in ("tests/data/test3.bw", pybigtools.open("tests/data/test3.bw")):
-		with warnings.catch_warnings(record=True) as record:
-			warnings.simplefilter("always")
-			extract_loci("tests/data/test.bed", "tests/data/test.fa",
-				in_signals=[signal], in_window=8, out_window=10)
-		results.append(sorted(str(w.message) for w in record
-			if w.category is TangermemeWarning))
+	# they lack, once per locus. test3.bw only has chr1.
+	with warnings.catch_warnings(record=True) as record:
+		warnings.simplefilter("always")
+		extract_loci("tests/data/test.bed", "tests/data/test.fa",
+			in_signals=["tests/data/test3.bw"], in_window=8, out_window=10)
 
-	assert results[0] == results[1] == ["chr2 36 44 not valid bigwig indexes. "
+	assert sorted(str(w.message) for w in record if w.category is
+		TangermemeWarning) == ["chr2 36 44 not valid bigwig indexes. "
 		"Using zeros instead.", "chr2 46 54 not valid bigwig indexes. Using "
 		"zeros instead."]
 
@@ -4684,21 +4664,6 @@ def test_extract_loci_signal_dtype_signal_kinds(special_paths, kind, dtype):
 	assert y_in.numpy().tobytes() == _reference_cast(y32_in, dtype)[0].tobytes()
 
 
-def test_extract_loci_signal_dtype_pybigtools(special_paths):
-	with pytest.warns(FutureWarning):
-		y32 = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
-			[pybigtools.open(special_paths['bigwig'])], in_window=8,
-			out_window=32)[1]
-	with pytest.warns(FutureWarning):
-		with warnings.catch_warnings():
-			warnings.simplefilter("ignore", TangermemeWarning)
-			y = extract_loci(SPECIAL_LOCI, "tests/data/test.fa",
-				[pybigtools.open(special_paths['bigwig'])], in_window=8,
-				out_window=32, signal_dtype=numpy.uint16)[1]
-
-	assert y.numpy().tobytes() == _reference_cast(y32, numpy.uint16)[0].tobytes()
-
-
 # Values that test the direct figwig reads against the documented rule: NaN,
 # infinities, ties, the ends of uint16 and float16, and, in a float64 track,
 # values that float32 rounds before they are stored.
@@ -4708,16 +4673,17 @@ EDGE_VALUES = numpy.array([numpy.nan, numpy.inf, -numpy.inf, 2.5, 2.5000002,
 
 @pytest.fixture(scope="module")
 def edge_paths(tmp_path_factory):
-	# EDGE_VALUES repeated over chr7 as a bigWig, written by pybigtools, which
-	# keeps infinities, and as a figwig file with a float32 track and as one
-	# with a float64 track, with the infinities of each type as 0, which a
+	# EDGE_VALUES repeated over chr7 as a bigWig, written by write_raw_bigwig,
+	# which keeps infinities, and as a figwig file with a float32 track and as
+	# one with a float64 track, with the infinities of each type as 0, which a
 	# figwig file does not hold.
 	path = tmp_path_factory.mktemp("edge")
 	values = numpy.resize(EDGE_VALUES, 2000)
 	bigwig = str(path / "edge.bw")
-	writer = pybigtools.open(bigwig, 'w')
-	writer.write({'chr7': len(values)}, [('chr7', i, i + 1, float(numpy.float32(
-		v))) for i, v in enumerate(values)])
+	with numpy.errstate(over='ignore'):
+		as_float32 = values.astype(numpy.float32)
+	write_raw_bigwig(bigwig, {'chr7': len(values)}, [('chr7', 1, 0, 0, [(i,
+		i + 1, float(v)) for i, v in enumerate(as_float32)])])
 	paths = {'bigwig': bigwig}
 	for dtype in ('float32', 'float64'):
 		with numpy.errstate(over='ignore'), warnings.catch_warnings():

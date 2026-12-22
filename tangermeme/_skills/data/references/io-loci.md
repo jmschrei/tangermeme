@@ -45,9 +45,8 @@ lacks gives zeros and a `TangermemeWarning` per locus, as with a bigWig.
   narrowPeak summit. `max_jitter` widens both windows; it does not jitter.
 - Chromosome names are coerced to strings, so `1`-style names work.
 - Pass bigWigs and the FASTA as paths: a `pyfaidx.Fasta` is read one window
-  at a time (3x slower), a `pybigtools` object 10x slower and deprecated for
-  1.9.0; URLs raise. `n_jobs=1` inside a process that already runs in
-  parallel. The first call compiles numba kernels (about 2.5 s).
+  at a time (3x slower); URLs raise. `n_jobs=1` inside a process that already
+  runs in parallel. The first call compiles numba kernels (about 2.5 s).
 - `return_packed=True` packs each chunk as it is read, so the full one-hot
   is never held; four-letter alphabets only.
 - `signal_dtype=numpy.uint16` (and `in_signal_dtype`) stores read counts in
