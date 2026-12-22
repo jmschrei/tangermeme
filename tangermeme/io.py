@@ -315,7 +315,7 @@ def _kept_loci(loci, chrom_lengths, exclusion_zones, left, right):
 	return numpy.array(idxs, dtype=numpy.int64), numpy.array(mids)
 
 
-def _load_signals(signals):
+def _load_signals(signals, name="signals"):
 	"""An internal function for loading signals.
 
 	The passed in signals must be a list but each element can be a string or
@@ -336,6 +336,10 @@ def _load_signals(signals):
 		A list of filenames of bigwig or figwig files, opened bigwig or figwig
 		files, or dictionaries of numpy arrays.
 
+	name: str, optional
+		The parameter of `extract_loci` that `signals` is, which the error for
+		an empty list names. Default is "signals".
+
 
 	Returns
 	-------
@@ -350,6 +354,10 @@ def _load_signals(signals):
 	if not isinstance(signals, (list, tuple)):
 		raise ValueError("Signals must be a list or tuple, even when there " +
 			"is only one.")
+
+	if len(signals) == 0:
+		raise ValueError("{} must hold at least one signal; pass None for "
+			"none.".format(name))
 
 	_signals = []
 	for i, signal in enumerate(signals):
@@ -1019,7 +1027,8 @@ def extract_loci(
 		a bigBed or a bigwig with unsorted or overlapping intervals, raises
 		figwig's error. A bigwig opened with `pybigtools.open` is deprecated:
 		it is read one locus at a time, with a FutureWarning, until tangermeme
-		1.9.0. If None, no signal tensor is returned. Default is None.
+		1.9.0. If None, no signal tensor is returned, and an empty list
+		raises a ValueError. Default is None.
 
 	in_signals: list or None, optional
 		The same as `signals`, but extracted using the input window rather
@@ -1161,7 +1170,8 @@ def extract_loci(
 		If a locus is on a chromosome that is not in `sequences`, if no loci
 		remain after filtering, if `min_counts` or `max_counts` is given
 		without `signals`, if `target_idx` is out of range, if `n_loci` is
-		less than 1, or if `n_jobs` is less than 1 and not -1.
+		less than 1, if `n_jobs` is less than 1 and not -1, or if `signals`
+		or `in_signals` is an empty list.
 
 	TypeError
 		If `n_jobs` is not an integer.
@@ -1180,7 +1190,7 @@ def extract_loci(
 			"per CPU.")
 
 	signals = _load_signals(signals)
-	in_signals = _load_signals(in_signals)
+	in_signals = _load_signals(in_signals, "in_signals")
 
 	if min_counts is not None or max_counts is not None:
 		if signals is None:

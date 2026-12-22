@@ -6,6 +6,15 @@ Release History
 ===============
 
 
+Unreleased
+==========
+
+io
+--
+
+	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
+
+
 Version 1.7.0
 =============
 
