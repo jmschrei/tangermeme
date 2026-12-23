@@ -86,6 +86,7 @@ that quantile of the loci's. 50 loci on chr22 took 0.4 s. Feed the frame to
 
 `read_meme(path)` returns `{name: PWM (4, length)}`. `read_vcf(path)`
 returns the nine VCF columns as strings with `POS` as int, comments
-stripped, nothing split or classified; the variant recipe is in
+stripped, nothing split or classified; `FORMAT` is NaN when the file has no
+genotypes, and `.vcf.gz` and `.vcf.bgz` are read. The variant recipe is in
 `references/variant-effect.md`. FIMO and TOMTOM scanning live in `memelite`,
 not here.
