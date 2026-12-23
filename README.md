@@ -273,7 +273,7 @@ DeepLIFT/SHAP and saturation mutagenesis both cost far more than a single forwar
 ```python
 from tangermeme.saliency import saliency
 
-X_attr = saliency(model, X, target=267)
+X_attr = saliency(model, X, target=0)
 ```
 
 The trade-off is the linearity assumption: gradients saturate, so a nucleotide the model is already confident about can carry a near-zero value despite being essential. Prefer DeepLIFT/SHAP when you can afford it, and use saliency to triage which regions deserve the more careful method.
@@ -286,7 +286,7 @@ Attributions say which bases matter; a dependency map, adapted from [Tomaz da Si
 ```python
 from tangermeme.dependency_map import dependency_map
 
-dmap = dependency_map(model, X, start=975, end=1030, target=267)
+dmap = dependency_map(model, X, start=975, end=1030, target=0)
 ```
 
 `func` chooses the attribution method and defaults to `saliency`; `deep_lift_shap` and `saturation_mutagenesis` can be passed in when their accuracy is worth the cost. Because this runs one attribution per substitution, use `start` and `end` to restrict the substituted region. Note that the diagonal is non-zero even for a linear model and dominates any color scale, so mask it before plotting.

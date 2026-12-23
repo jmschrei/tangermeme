@@ -16,6 +16,16 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+Dependencies
+------------
+
+	- tangermeme requires torch 2.4, numba 0.60 and pyfaidx 0.7.2.2 or later. The bounds it declared, torch 2.0, numba 0.58 and pyfaidx 0.7.2.1, installed but did not work: ``deep_lift_shap`` raised an ``AttributeError`` for ``torch.nn.RMSNorm``, importing ``tangermeme.annotate`` raised a numba ``TypingError`` from memelite, and importing ``tangermeme.io`` needed ``pkg_resources``, which setuptools no longer ships. ``saturation_mutagenesis`` needs torch 2.5 for its fast path; on 2.4 it warns and computes every edited sequence in full.
+
+Documentation
+-------------
+
+	- The README's ``saliency`` and ``dependency_map`` examples run on the model that its walkthrough defines. They asked for target 267 of a model with two outputs.
+
 
 Version 1.7.0
 =============
@@ -60,13 +70,6 @@ Documentation
 
 	- The README lists log-softmax among the operations ``deep_lift_shap`` has a rule for.
 
-
-Documentation
--------------
-
-	- The ``dinucleotide_shuffle`` docstring says which sequences it draws from: those with the original's first character, dinucleotide counts and last transition out of each character, which is a subset of all dinucleotide shuffles. ``ACCCACGATGATG`` has 27 shuffles that start with A, and 9 of them are drawn. It said transitions were selected uniformly, which read as covering all of them. The shuffles themselves are unchanged (#27). Thanks @d-laub!
-
-	- The README lists log-softmax among the operations ``deep_lift_shap`` has a rule for.
 
 Version 1.6.0
 =============
