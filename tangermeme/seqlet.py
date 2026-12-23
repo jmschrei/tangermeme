@@ -230,7 +230,6 @@ def tfmodisco_seqlets(
 	target_fdr: float = 0.2,
 	min_passing_frac: float = 0.03,
 	max_passing_frac: float = 0.2,
-	weak_threshold_for_counting_sign: float = 0.8,
 ) -> pandas.DataFrame:
 	"""Extract seqlets using the procedure from TF-MoDISco.
 
@@ -281,10 +280,6 @@ def tfmodisco_seqlets(
 	max_passing_frac: float, optional 
 		Require that no more than this proportion of windows pass seqlet
 		identification. Default is 0.2.
-
-	weak_threshold_for_counting_sign: float, optional
-		A minimal threshold to use when setting the final threshold value
-		separating seqlets from non-seqlets. Default is 0.8.
 
 
 	Returns
@@ -341,13 +336,6 @@ def tfmodisco_seqlets(
 		pos_threshold = torch.quantile(torch.abs(values), q=1-max_passing_frac).item()
 		neg_threshold = -pos_threshold
 
-	distribution = torch.sort(torch.abs(X_sum.flatten()))[0].numpy()
-
-	transformed_pos_threshold = numpy.sign(pos_threshold) * numpy.searchsorted(
-		distribution, v=abs(pos_threshold)) / len(distribution)
-	transformed_neg_threshold = numpy.sign(neg_threshold) * numpy.searchsorted(
-		distribution, v=abs(neg_threshold)) / len(distribution)
-
 	idxs = (X_sum >= pos_threshold) | (X_sum <= neg_threshold)
 
 	X_sum[idxs] = torch.abs(X_sum[idxs])
@@ -359,13 +347,6 @@ def tfmodisco_seqlets(
 
 	seqlets = _iterative_extract_seqlets(X_sum=X_sum, window_size=window_size,
 		flank=flank, suppress=suppress)
-
-	#find the weakest transformed threshold used across all tasks
-	weak_thresh = min(min(transformed_pos_threshold, 
-		abs(transformed_neg_threshold)) - 0.0001, 
-			weak_threshold_for_counting_sign)
-
-	threshold = distribution[int(weak_thresh * len(distribution))]
 
 	seqlets_ = []
 	for example_id, start, end, in seqlets:
@@ -620,72 +601,14 @@ def _recursive_seqlet_null(values, xmin, bin_width, max_seqlet_len=25,
 
 
 @numba.njit(cache=True)
-def _sort_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
-	"""Sort cand_p[:m] in increasing order, moving cand_k[:m] with it.
+def _sort_finite_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
+	"""Sort cand_p[:m], which holds no NaN, in increasing order, moving
+	cand_k[:m] with it.
 
 	The sort is stable, so entries gathered in order of start come out in
 	order of (p-value, start), the order in which the decoder visits them.
 	Runs of 16 are sorted by insertion, then merged in passes between the
 	candidates and the scratch arrays tmp_p and tmp_k, of size at least m.
-	"""
-
-	for lo in range(0, m, 16):
-		hi = min(lo + 16, m)
-		for a in range(lo + 1, hi):
-			p, k = cand_p[a], cand_k[a]
-			b = a
-			while b > lo and p < cand_p[b-1]:
-				cand_p[b] = cand_p[b-1]
-				cand_k[b] = cand_k[b-1]
-				b -= 1
-
-			cand_p[b] = p
-			cand_k[b] = k
-
-	src_p, src_k, dst_p, dst_k = cand_p, cand_k, tmp_p, tmp_k
-	in_tmp = False
-	width = 16
-	while width < m:
-		for lo in range(0, m, 2 * width):
-			mid = min(lo + width, m)
-			hi = min(lo + 2 * width, m)
-			a, b, c = lo, mid, lo
-			while a < mid and b < hi:
-				pa, pb = src_p[a], src_p[b]
-				ka, kb = src_k[a], src_k[b]
-				right = pb < pa
-				dst_p[c] = pb if right else pa
-				dst_k[c] = kb if right else ka
-				step = 1 if right else 0
-				b += step
-				a += 1 - step
-				c += 1
-
-			while a < mid:
-				dst_p[c] = src_p[a]
-				dst_k[c] = src_k[a]
-				a += 1
-				c += 1
-
-			while b < hi:
-				dst_p[c] = src_p[b]
-				dst_k[c] = src_k[b]
-				b += 1
-				c += 1
-
-		src_p, src_k, dst_p, dst_k = dst_p, dst_k, src_p, src_k
-		in_tmp = not in_tmp
-		width *= 2
-
-	if in_tmp:
-		for c in range(m):
-			cand_p[c] = src_p[c]
-			cand_k[c] = src_k[c]
-
-
-@numba.njit(cache=True)
-def _sort_finite_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
-	"""Sort cand_p[:m] as _sort_candidates does, for values with no NaN.
 
 	Each pair of runs is merged from both ends at once: the front takes the
 	smaller head, the left run's on ties, and the back the larger tail, the
@@ -804,36 +727,6 @@ def _sort_finite_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
 
 
 @numba.njit(cache=True)
-def _recursive_seqlet_sparse(rcdfs, min_seqlet_len, max_seqlet_len, n_bins):
-	"""Whether the decoders may build, for each length, only the entries whose
-	triangle can still be below the threshold (_recursive_seqlet_shortest and
-	_recursive_seqlet_longer) instead of the full matrices.
-
-	A span's triangle maximum is at least that of either span one shorter
-	inside it, so an entry at or above the threshold rules out every span
-	holding it. That needs every decoded length to be at least 1, `rcdfs` to
-	cover every length and bin sum reached, and no NaN in those entries:
-	max(a, b) returns a when b is NaN, so a later max would drop it, and
-	_sort_finite_candidates needs no NaN.
-	"""
-
-	if min_seqlet_len < 1 or min_seqlet_len > max_seqlet_len or n_bins < 1:
-		return False
-	if max_seqlet_len >= rcdfs.shape[0]:
-		return False
-	if max_seqlet_len * (n_bins - 1) >= rcdfs.shape[1]:
-		return False
-
-	nan = False
-	for seqlet_len in range(min_seqlet_len, max_seqlet_len+1):
-		for s in range(seqlet_len * (n_bins - 1) + 1):
-			v = rcdfs[seqlet_len, s]
-			nan |= v != v
-
-	return not nan
-
-
-@numba.njit(cache=True)
 def _recursive_seqlet_bins(x, xmin, bin_width, n_bins, x_bin):
 	"""Write the bin of each value of `x` to `x_bin`, placing values outside
 	the range of the bins in the end bins. A loop of its own, over one row,
@@ -880,8 +773,8 @@ def _recursive_seqlet_longer(X_bin_csum, rcdfs, seqlet_len, threshold,
 
 	An entry of this length below the threshold needs the entries of the
 	length below at its start and at the next to be below it too, and its
-	p-value and triangle maximum are computed from those two as the full
-	matrices compute them. Returns the number of entries written.
+	p-value and triangle maximum follow from those two and its own bin sum.
+	Returns the number of entries written.
 	"""
 
 	m = 0
@@ -923,23 +816,27 @@ def _recursive_seqlet_decode_fields(X, rcdfs, xmin, bin_width, threshold=0.01,
 	(4) Decode this matrix of p-values to find the longest seqlets
 
 	Values of `X` outside the range the bins were built over are placed in the
-	end bins. The spans are decoded as by _recursive_seqlet_decode_dense,
-	which this calls when _recursive_seqlet_sparse says so. Otherwise, only
-	the entries of each length whose triangle is below the threshold are
-	built, from those of the length below (_recursive_seqlet_longer), in
-	order of start, which are the entries the full matrices give to the
-	decoder.
+	end bins.
+
+	Within one length, the spans are visited in the order of their entry in
+	the matrix of p-values, the largest p-value over the span's prefixes,
+	with ties broken by start. A span is called when none of its positions is
+	in a seqlet called already and every entry of its triangle, the spans of
+	at least `min_seqlet_len` inside it, is below the threshold.
+
+	The matrix is never built. A span's triangle maximum is at least that of
+	either span one shorter inside it, so an entry at or above the threshold
+	rules out every span holding it. Only the entries of each length whose
+	triangle is below the threshold are built, from those of the length below
+	(_recursive_seqlet_longer), in order of start. That needs
+	1 <= min_seqlet_len <= max_seqlet_len and n_bins >= 2, which
+	recursive_seqlets checks, and a null with no NaN, which finite
+	attributions give.
 
 	Returns the seqlets in the order they are called as five arrays: the
 	example index, start and end (int64), and the attribution sum and
 	p-value (float64).
 	"""
-
-	if not _recursive_seqlet_sparse(rcdfs, min_seqlet_len, max_seqlet_len,
-		n_bins):
-		return _recursive_seqlet_decode_dense(X, rcdfs, xmin, bin_width,
-			threshold, min_seqlet_len, max_seqlet_len, additional_flanks,
-			n_bins)
 
 	n, l = X.shape
 	n_lens = max_seqlet_len - min_seqlet_len + 1
@@ -1060,165 +957,18 @@ def _recursive_seqlet_decode(X, rcdfs, xmin, bin_width, threshold=0.01,
 
 
 @numba.njit(cache=True)
-def _recursive_seqlet_decode_dense(X, rcdfs, xmin, bin_width, threshold=0.01,
-	min_seqlet_len=4, max_seqlet_len=25, additional_flanks=0, n_bins=1000):
-	"""_recursive_seqlet_decode_fields, building the full matrices of
-	p-values and of triangle maxima for every example, and returning the
-	same five arrays.
-
-	Within one length, the spans are visited in the order of their entry in
-	the matrix of p-values, the largest p-value over the span's prefixes,
-	with ties broken by start, and the visit ends at the first entry at or
-	above the threshold. A span is called when none of its positions is in a
-	seqlet called already and every entry of its triangle is below the
-	threshold. Each span's triangle is reduced to its largest entry while the
-	matrix is built, so a span whose triangle reaches the threshold is never
-	visited. Calling a span never changes the matrix, so one matrix serves
-	every example and is rebuilt from ones only when `min_seqlet_len` is
-	below 1, where the first row built reads the last one.
-	"""
-
-	n, l = X.shape
-
-	X_bin_csum = numpy.zeros(l+1, dtype=numpy.int64)
-	X_csum = numpy.zeros(l+1)
-
-	capacity = max(n, 16)
-	seqlet_idx = numpy.empty(capacity, dtype=numpy.int64)
-	seqlet_start = numpy.empty(capacity, dtype=numpy.int64)
-	seqlet_end = numpy.empty(capacity, dtype=numpy.int64)
-	seqlet_attr = numpy.empty(capacity, dtype=numpy.float64)
-	seqlet_p = numpy.empty(capacity, dtype=numpy.float64)
-	n_seqlets = 0
-
-	n_rows = max_seqlet_len + 1
-	p_flat = numpy.ones(n_rows * l, dtype=numpy.float64)
-	p_value = p_flat.reshape((n_rows, l))
-	p_value[:min_seqlet_len] = 0
-
-	# q_value[L, k] is the largest entry of the triangle of the span [k, k+L),
-	# p_value[L-m, k+m] for m from 0 to L-1, where the rows of p_value below
-	# min_seqlet_len are zeros. Its rows below min_seqlet_len, row 0 and the
-	# last column, which row 1 reads at k = l - 1, are never written: they are
-	# the zeros the recursion starts from.
-	q_value = numpy.zeros((n_rows, l+1), dtype=numpy.float64)
-
-	# A position is in a seqlet called in example i when called holds i + 1.
-	# The entries of one length whose triangle is below the threshold are
-	# gathered in order of start and sorted stably by p-value.
-	called = numpy.zeros(l, dtype=numpy.int64)
-	cand_p = numpy.empty(l, dtype=numpy.float64)
-	cand_k = numpy.empty(l, dtype=numpy.int64)
-	tmp_p = numpy.empty(l, dtype=numpy.float64)
-	tmp_k = numpy.empty(l, dtype=numpy.int64)
-
-	for i in range(n):
-		for j in range(l):
-			x_bin = math.floor((X[i, j] - xmin) / bin_width)
-			X_bin_csum[j+1] = X_bin_csum[j] + min(max(x_bin, 0), n_bins - 1)
-			X_csum[j+1] = X_csum[j] + X[i, j]
-
-		if min_seqlet_len < 1 and i > 0:
-			for j in range(p_flat.shape[0]):
-				p_flat[j] = 1
-			p_value[:min_seqlet_len] = 0
-
-		for seqlet_len in range(min_seqlet_len, max_seqlet_len+1):
-			if seqlet_len < 1:
-				for k in range(l-seqlet_len+1):
-					x_ = X_bin_csum[k+seqlet_len] - X_bin_csum[k]
-					p_value[seqlet_len, k] = max(rcdfs[seqlet_len, x_],
-						p_value[seqlet_len-1, k])
-				continue
-
-			for k in range(l-seqlet_len+1):
-				x_ = X_bin_csum[k+seqlet_len] - X_bin_csum[k]
-				p = max(rcdfs[seqlet_len, x_], p_value[seqlet_len-1, k])
-				p_value[seqlet_len, k] = p
-				q_value[seqlet_len, k] = max(p, q_value[seqlet_len-1, k+1])
-
-		# Identify spans, from longest to shortest, that satisfy the recursive
-		# p-value threshold. A span of length below 1 has no triangle beyond
-		# its own entry.
-		for j in range(max_seqlet_len - min_seqlet_len + 1):
-			seqlet_len = max_seqlet_len - j
-
-			m = 0
-			if seqlet_len >= 1:
-				for k in range(l-seqlet_len+1):
-					if q_value[seqlet_len, k] < threshold:
-						cand_p[m] = p_value[seqlet_len, k]
-						cand_k[m] = k
-						m += 1
-
-			else:
-				for k in range(min(l-seqlet_len+1, l)):
-					p = p_value[seqlet_len, k]
-					if p < threshold:
-						cand_p[m] = p
-						cand_k[m] = k
-						m += 1
-
-			_sort_candidates(cand_p, cand_k, m, tmp_p, tmp_k)
-
-			for q in range(m):
-				start = cand_k[q]
-
-				for end in range(start, start+seqlet_len):
-					if called[end] == i + 1:
-						break
-
-				else:
-					for end in range(start, start+seqlet_len):
-						called[end] = i + 1
-
-					# Report the span's own p-value, not the maximum over
-					# its prefixes that p_value holds.
-					x_ = X_bin_csum[start+seqlet_len] - X_bin_csum[start]
-					p = rcdfs[seqlet_len, x_]
-
-					end = min(start + seqlet_len + additional_flanks, l)
-					start = max(start - additional_flanks, 0)
-					attr = X_csum[end] - X_csum[start]
-
-					if n_seqlets == capacity:
-						capacity *= 2
-						seqlet_idx = _grown(seqlet_idx, capacity)
-						seqlet_start = _grown(seqlet_start, capacity)
-						seqlet_end = _grown(seqlet_end, capacity)
-						seqlet_attr = _grown(seqlet_attr, capacity)
-						seqlet_p = _grown(seqlet_p, capacity)
-
-					seqlet_idx[n_seqlets] = i
-					seqlet_start[n_seqlets] = start
-					seqlet_end[n_seqlets] = end
-					seqlet_attr[n_seqlets] = attr
-					seqlet_p[n_seqlets] = p
-					n_seqlets += 1
-
-	return (seqlet_idx[:n_seqlets], seqlet_start[:n_seqlets],
-		seqlet_end[:n_seqlets], seqlet_attr[:n_seqlets], seqlet_p[:n_seqlets])
-
-
-@numba.njit(cache=True)
 def _recursive_seqlet_counts(X, rcdfs, xmin, bin_width, thresholds,
 	min_seqlet_len=4, max_seqlet_len=25, n_bins=1000):
 	"""Count the seqlets `_recursive_seqlet_decode` calls on each row of `X`
 	at each of `thresholds`, which run from largest to smallest.
 
-	The counts are those of _recursive_seqlet_counts_dense, which this calls
-	when _recursive_seqlet_sparse says so. Otherwise, only the entries of
-	each length whose triangle is below the largest threshold are built, in
-	order of start as in _recursive_seqlet_decode, and the sorted entries of
-	each length are visited at each threshold as there. Every decoded length
-	is then at least 1, so a row stops at its first threshold with no
-	seqlet.
+	Only the entries of each length whose triangle is below the largest
+	threshold are built, in order of start as in
+	_recursive_seqlet_decode_fields, and the sorted entries of each length are
+	visited at each threshold as there. A stricter threshold never calls a
+	seqlet on a row where a looser one calls none, so a row stops at its first
+	threshold with no seqlet.
 	"""
-
-	if not _recursive_seqlet_sparse(rcdfs, min_seqlet_len, max_seqlet_len,
-		n_bins):
-		return _recursive_seqlet_counts_dense(X, rcdfs, xmin, bin_width,
-			thresholds, min_seqlet_len, max_seqlet_len, n_bins)
 
 	n, l = X.shape
 	n_lens = max_seqlet_len - min_seqlet_len + 1
@@ -1327,153 +1077,6 @@ def _recursive_seqlet_counts(X, rcdfs, xmin, bin_width, thresholds,
 	return counts
 
 
-@numba.njit(cache=True)
-def _recursive_seqlet_counts_dense(X, rcdfs, xmin, bin_width, thresholds,
-	min_seqlet_len=4, max_seqlet_len=25, n_bins=1000):
-	"""_recursive_seqlet_counts, building the full matrices of p-values and
-	of triangle maxima for every row.
-
-	Only the visit depends on the threshold, so each row builds its matrices
-	and sorts each length's entries once, and every threshold visits them in
-	that order. A row stops at its first threshold with no seqlet: with
-	nothing called, a span passes exactly when its triangle is below the
-	threshold, so no stricter threshold calls one. That needs every decoded
-	length to be at least 1, so a smaller `min_seqlet_len` decodes every
-	threshold. Returns the number of seqlets at each threshold, summed over
-	the rows.
-	"""
-
-	n, l = X.shape
-	n_rows = max_seqlet_len + 1
-	n_lens = max(max_seqlet_len - min_seqlet_len + 1, 0)
-	n_thresholds = thresholds.shape[0]
-	counts = numpy.zeros(n_thresholds, dtype=numpy.int64)
-
-	largest = -numpy.inf
-	for t in range(n_thresholds):
-		largest = max(largest, thresholds[t])
-
-	X_bin_csum = numpy.zeros(l+1, dtype=numpy.int64)
-	p_flat = numpy.ones(n_rows * l, dtype=numpy.float64)
-	p_value = p_flat.reshape((n_rows, l))
-	p_value[:min_seqlet_len] = 0
-
-	# q_value[L, k] is the largest entry of the triangle of [k, k+L), built as
-	# in the decoder; its rows below min_seqlet_len, row 0 and the last
-	# column stay zero.
-	q_value = numpy.zeros((n_rows, l+1), dtype=numpy.float64)
-
-	cand_p = numpy.empty(l, dtype=numpy.float64)
-	cand_k = numpy.empty(l, dtype=numpy.int64)
-	tmp_p = numpy.empty(l, dtype=numpy.float64)
-	tmp_k = numpy.empty(l, dtype=numpy.int64)
-
-	# Row j of sorted_p, sorted_k and sorted_q holds the n_cands[j] entries of
-	# length max_seqlet_len - j whose key is below the largest threshold, in
-	# the decoder's order, with their p-values and keys.
-	sorted_p = numpy.empty((n_lens, l), dtype=numpy.float64)
-	sorted_k = numpy.empty((n_lens, l), dtype=numpy.int64)
-	sorted_q = numpy.empty((n_lens, l), dtype=numpy.float64)
-	n_cands = numpy.zeros(n_lens, dtype=numpy.int64)
-
-	# A position is in a seqlet called at the current row and threshold when
-	# called holds that pair's stamp.
-	called = numpy.zeros(l, dtype=numpy.int64)
-	stamp = 0
-
-	stop_rows = min_seqlet_len >= 1
-
-	for i in range(n):
-		for j in range(l):
-			x_bin = math.floor((X[i, j] - xmin) / bin_width)
-			X_bin_csum[j+1] = X_bin_csum[j] + min(max(x_bin, 0), n_bins - 1)
-
-		# With min_seqlet_len >= 1 every entry a row reads is written for that
-		# row first, or is one of the ones and zeros set above; otherwise the
-		# matrix starts over as the decoder's does.
-		if not stop_rows and i > 0:
-			for j in range(p_flat.shape[0]):
-				p_flat[j] = 1
-			p_value[:min_seqlet_len] = 0
-
-		for seqlet_len in range(min_seqlet_len, max_seqlet_len+1):
-			if seqlet_len < 1:
-				for k in range(l-seqlet_len+1):
-					x_ = X_bin_csum[k+seqlet_len] - X_bin_csum[k]
-					p_value[seqlet_len, k] = max(rcdfs[seqlet_len, x_],
-						p_value[seqlet_len-1, k])
-				continue
-
-			for k in range(l-seqlet_len+1):
-				x_ = X_bin_csum[k+seqlet_len] - X_bin_csum[k]
-				p = max(rcdfs[seqlet_len, x_], p_value[seqlet_len-1, k])
-				p_value[seqlet_len, k] = p
-				q_value[seqlet_len, k] = max(p, q_value[seqlet_len-1, k+1])
-
-		# The key of an entry is the largest entry of its triangle, which for
-		# a length below 1 is the entry itself.
-		for j in range(n_lens):
-			seqlet_len = max_seqlet_len - j
-
-			m = 0
-			if seqlet_len >= 1:
-				for k in range(l-seqlet_len+1):
-					if q_value[seqlet_len, k] < largest:
-						cand_p[m] = p_value[seqlet_len, k]
-						cand_k[m] = k
-						m += 1
-
-			else:
-				for k in range(min(l-seqlet_len+1, l)):
-					p = p_value[seqlet_len, k]
-					if p < largest:
-						cand_p[m] = p
-						cand_k[m] = k
-						m += 1
-
-			_sort_candidates(cand_p, cand_k, m, tmp_p, tmp_k)
-			for q in range(m):
-				sorted_p[j, q] = cand_p[q]
-				sorted_k[j, q] = cand_k[q]
-				if seqlet_len >= 1:
-					sorted_q[j, q] = q_value[seqlet_len, cand_k[q]]
-				else:
-					sorted_q[j, q] = cand_p[q]
-			n_cands[j] = m
-
-		for t in range(n_thresholds):
-			threshold = thresholds[t]
-			stamp += 1
-
-			n_seqlets = 0
-			for j in range(n_lens):
-				seqlet_len = max_seqlet_len - j
-
-				for q in range(n_cands[j]):
-					if sorted_p[j, q] >= threshold:
-						break
-
-					if sorted_q[j, q] >= threshold:
-						continue
-
-					start = sorted_k[j, q]
-					for end in range(start, start+seqlet_len):
-						if called[end] == stamp:
-							break
-
-					else:
-						for end in range(start, start+seqlet_len):
-							called[end] = stamp
-
-						n_seqlets += 1
-
-			counts[t] += n_seqlets
-			if n_seqlets == 0 and stop_rows:
-				break
-
-	return counts
-
-
 def _as_attributions(X, name, dtype=None):
 	"""Convert a tensor or array of attributions to a non-empty numpy array of
 	finite values, with half precision, which numba does not take, as float32.
@@ -1542,8 +1145,7 @@ def _recursive_seqlets_fdr(X, X_control, tables, min_seqlet_len,
 
 	scale = X.size / X_control.size
 
-	# Once neither input has a seqlet, no stricter threshold gives one, as in
-	# _recursive_seqlet_counts_dense.
+	# Once neither input has a seqlet, no stricter threshold gives one.
 	exhausted = tables is None
 
 	if not exhausted:
@@ -1762,6 +1364,15 @@ def recursive_seqlets(
 		are called on `X`. Seqlets are called at the largest threshold whose
 		`fdr` is at or below `target_fdr`.
 	"""
+
+	if not 1 <= min_seqlet_len <= max_seqlet_len:
+		raise ValueError("recursive_seqlets requires 1 <= min_seqlet_len <= "
+			"max_seqlet_len; got min_seqlet_len={} and max_seqlet_len={}."
+			.format(min_seqlet_len, max_seqlet_len))
+
+	if n_bins < 2:
+		raise ValueError("recursive_seqlets requires n_bins to be at least 2; "
+			"got {}.".format(n_bins))
 
 	X = _as_attributions(X, "X")
 	if return_fdr and X_control is None:
