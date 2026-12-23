@@ -65,46 +65,41 @@ def kmers(
 		ws = torch.ones(1, 1, k, dtype=torch.float32)
 		scores = torch.nn.functional.conv1d(scores, ws)[:, 0]
 
-	if isinstance(X, PackedSequence) and X.length >= k:
-		# The index of each k-mer is the sum of its characters' indices times
-		# n to the power of their offsets, as the convolution below gives,
-		# counted a chunk of sequences at a time. `& 3` counts an unknown
-		# character, 4, as the first, as an all-zero column is.
-		n, n_kmers = 4, X.length - k + 1
-		X_kmers = torch.zeros((len(X), n**k))
+	n, n_kmers = X.shape[1], X.shape[-1] - k + 1
+	if n_kmers < 1:
+		raise RuntimeError("k cannot be greater than the length of the "
+			"sequences, {}.".format(X.shape[-1]))
 
-		step = _chunk_rows(X.length)
-		for i in range(0, len(X), step):
+	# The index of each k-mer is the sum of its characters' indices times n to
+	# the power of their offsets, counted a chunk of sequences at a time.
+	# They are summed as int32 when it holds every index, which is faster.
+	X_kmers = torch.zeros((X.shape[0], n**k))
+	dtype = torch.int32 if n**k <= 2**31 else torch.int64
+	step = _chunk_rows(X.shape[-1])
+	for i in range(0, X.shape[0], step):
+		if isinstance(X, PackedSequence):
+			# `& 3` counts an unknown character, 4, as the first, as the sum
+			# below counts an all-zero column.
 			codes = X[i:i+step].to_codes().bitwise_and_(3)
-			idxs = torch.zeros((codes.shape[0], n_kmers), dtype=torch.int64)
-			for j in range(k):
-				idxs.add_(codes[:, j:j+n_kmers], alpha=n ** j)
+		else:
+			X_ = X[i:i+step].cpu()
+			codes = torch.zeros((X_.shape[0], X_.shape[-1]), dtype=torch.int32)
+			for j in range(1, n):
+				codes.add_(X_[:, j].type(torch.int32), alpha=j)
 
-			X_kmers[i:i+step].scatter_add_(1, idxs, torch.ones(1,
-				dtype=torch.float32).expand_as(idxs) if scores is None else scores[i:i+step])
+		idxs = torch.zeros((codes.shape[0], n_kmers), dtype=dtype)
+		for j in range(k):
+			idxs.add_(codes[:, j:j+n_kmers], alpha=n ** j)
 
-		return X_kmers
+		idxs = idxs.type(torch.int64)
+		X_kmers[i:i+step].scatter_add_(1, idxs, torch.ones(1,
+			dtype=torch.float32).expand_as(idxs) if scores is None else
+			scores[i:i+step])
 
-	if isinstance(X, PackedSequence):
-		X = X.to_one_hot()
-
-	n = X.shape[1]
-
-	# Torch has no integer convolution on CUDA.
-	X = X.cpu().type(torch.int32)
-	w = torch.arange(n).repeat(k, 1).T * n ** torch.arange(k)
-	w = w[None, :, :].type(torch.int32)
-	idxs = torch.nn.functional.conv1d(X, w).type(torch.int64)[:, 0]
-
-	if scores is None:
-		scores = torch.ones(1, dtype=torch.float32).expand_as(idxs)
-
-	X_kmers = torch.zeros((idxs.shape[0], n**k))
-	X_kmers.scatter_add_(1, idxs, scores)
 	return X_kmers.to(device)
 
 
-@njit(parallel=True)
+@njit(parallel=True, cache=True)
 def _fast_extract_gkmers(X, min_k, max_k, max_gap, max_len, max_entries):
 	nx = X.shape[0]
 	keys = np.zeros((nx, max_entries), dtype='int64')

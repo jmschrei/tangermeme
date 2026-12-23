@@ -142,12 +142,14 @@ ersatz
 ------
 
 	- ``insert`` takes every ``start`` from 0 to the length of the sequence. It raised a ``ValueError`` for the last positions, as many as the motif is long, as if the motif replaced characters. A motif given as a string is inserted into sequences on CUDA, which raised a ``RuntimeError``.
+	- ``local_dinucleotide_shuffle`` shuffles sequences over any four-character alphabet with the kernel for packed sequences, and returns the same shuffles. Four sequences of 20,000 bp, 20 shuffles each, took 29 ms where they took 125 ms on one thread.
 
 kmers
 -----
 
 	- ``gapped_kmers`` works on sequences with fewer distinct gapped k-mers than ``max_gkmers``. It raised a ``SystemError``, or, when a sequence had exactly one, multiplied its value by ``max_gkmers``. Such a row now holds only the gapped k-mers the sequence has.
 	- ``kmers`` and ``gapped_kmers`` take sequences and scores on CUDA, which raised errors. ``kmers`` returns its counts on the device of ``X``.
+	- ``kmers`` adds up character indices rather than running a convolution, with the same counts: 256 sequences of 2,114 bp took 1.9 ms at ``k=6`` where they took 11.9 ms on one thread. ``gapped_kmers`` keeps its compiled kernel in numba's cache, so only the first process that calls it spends the seconds the compilation takes.
 
 
 Version 1.7.0

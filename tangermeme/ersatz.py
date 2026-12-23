@@ -1326,11 +1326,15 @@ def local_dinucleotide_shuffle(
 	rng = numpy.random.RandomState(random_state)
 
 	return_packed, packed_alphabet = _packed_output(X, return_packed, "ACGT")
-	if return_packed or isinstance(X, PackedSequence):
+	if X.shape[1] == 4:
 		Y, n_bins, n_unshuffled = _local_shuffle_packed(X, n, bin_size,
 			min_bin_size, rng, verbose, packed_alphabet)
 		_warn_unshuffled(n_unshuffled, n_bins)
-		return Y if return_packed else Y.to_one_hot()
+		if return_packed:
+			return Y
+
+		return Y.to_one_hot() if isinstance(X, PackedSequence) else \
+			Y.to_one_hot(dtype=X.dtype, device=X.device)
 
 	X_shuf = X.unsqueeze(1).repeat(1, n, 1, 1)
 	n_bins, n_unshuffled = 0, 0
