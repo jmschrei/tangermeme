@@ -25,7 +25,7 @@ motif_idxs, pvals = annotate_seqlets(X, seqlets, "motifs.meme", n_nearest=1, n_j
 
 ```python
 counts = count_annotations((seqlets['example_idx'], motif_idxs[:, 0]), dtype=torch.int32)  # (n_examples, n_motifs)
-co = pairwise_annotations(df2, symmetric=True, unique=True)                                 # (n_motifs, n_motifs), int64
+co = pairwise_annotations((seqlets['example_idx'], motif_idxs[:, 0]), symmetric=True, unique=True)  # (n_motifs, n_motifs), int64
 sp = pairwise_annotations_spacing(df4, max_distance=100, dtype=torch.int32)                 # (n_motifs, n_motifs, max_distance)
 ```
 

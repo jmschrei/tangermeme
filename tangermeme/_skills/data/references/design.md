@@ -40,7 +40,7 @@ construct = greedy_marginalize(model, X_backgrounds, y=y_delta, motifs=motif_str
 |---|---|---|
 | `greedy_substitution` | **runs zero rounds, returns `X` unchanged** | `improvement <= tol` |
 | `beam_substitution`, `greedy_marginalize` | no limit | `improvement <= tol` |
-| `screen` | no limit (loops forever with `y=None` or an unreachable `tol`) | the `n_best`-th candidate's loss `<= tol` |
+| `screen` | no limit (loops forever with `y=None` or an unreachable `tol`) | the `n_best`-th candidate's loss `< tol` |
 
 Always pass a positive `max_iter`. `tol` is an improvement floor, not a loss
 target: a `tol` equal to the loss you want ends the run after one round.

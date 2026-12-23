@@ -11,7 +11,7 @@
 </picture>
 </a>
 
-Every public function in tangermeme, arranged by where it sits in an analysis. Click the map to open the [interactive version](https://claude.ai/artifact/Mq1LZZJEUn8t3W35vFu7fv), where selecting a module draws its calls, data flow and `func=` links and lists its functions with links to the API reference and tutorials.
+The main functions in tangermeme, arranged by where they sit in an analysis. Click the map to open the [interactive version](https://claude.ai/artifact/Mq1LZZJEUn8t3W35vFu7fv), where selecting a module draws its calls, data flow and `func=` links and lists its functions with links to the API reference and tutorials.
 
 > [!NOTE]
 > tangermeme is described in [Nature Methods](https://doi.org/10.1038/s41592-026-03254-z). If you use tangermeme in your work, please consider citing the paper (BibTeX [below](#citation)). Citations allow me to continue developing software like this for the community.
@@ -273,7 +273,7 @@ DeepLIFT/SHAP and saturation mutagenesis both cost far more than a single forwar
 ```python
 from tangermeme.saliency import saliency
 
-X_attr = saliency(model, X, target=0)
+X_sal = saliency(model, X, target=0)
 ```
 
 The trade-off is the linearity assumption: gradients saturate, so a nucleotide the model is already confident about can carry a near-zero value despite being essential. Prefer DeepLIFT/SHAP when you can afford it, and use saliency to triage which regions deserve the more careful method.

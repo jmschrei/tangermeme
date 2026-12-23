@@ -74,8 +74,9 @@ def saliency(
 
 	As with `predict`, each batch is moved to `device` and cast to `dtype` for
 	the forward and backward pass and moved back to the CPU afterwards, so `X`
-	itself can be kept in a memory-efficient dtype such as int8. The result
-	does not depend on how the examples are grouped into batches.
+	itself can be kept in a memory-efficient dtype such as int8. How the
+	examples are grouped into batches changes the result only by rounding, which
+	on recent NVIDIA GPUs is that of TF32 convolutions (see `deep_lift_shap`).
 
 	NOTE: after `func` is applied, predictions MUST yield a
 	`(batch_size, n_targets)` tensor, even if n_targets is 1, optionally
@@ -113,7 +114,7 @@ def saliency(
 
 	batch_size: int, optional
 		The number of examples to calculate attributions for at a time. The
-		returned values do not depend on this. Default is 32.
+		returned values depend on this only through rounding. Default is 32.
 
 	hypothetical: bool, optional
 		Whether to return attributions for all possible characters at each

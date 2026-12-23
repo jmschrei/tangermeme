@@ -129,7 +129,7 @@ def annotate_seqlets(
 
 
 def count_annotations(
-	X: torch.Tensor | pandas.DataFrame,
+	X: torch.Tensor | tuple,
 	dtype: torch.dtype = torch.uint8,
 	shape: tuple[int, int] | None = None,
 	dim: int | None = None,
@@ -294,7 +294,7 @@ def _pairwise_annotations(X, n_examples, unique, symmetric, y):
 
 
 def pairwise_annotations(
-	X: torch.Tensor | pandas.DataFrame,
+	X: torch.Tensor | tuple,
 	dtype: torch.dtype = torch.int64,
 	unique: bool = True,
 	symmetric: bool = True,
@@ -313,7 +313,7 @@ def pairwise_annotations(
 
 	Parameters
 	----------
-	X: torch.Tensor, shape=(n_annotations, 2)
+	X: torch.Tensor, shape=(n_annotations, 2) or tuple of two vectors
 		A tensor of annotations where the first column is the example_idx and
 		the second column is the annotation_idx. Both should be integers. 
 

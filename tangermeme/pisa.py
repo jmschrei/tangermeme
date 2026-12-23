@@ -87,13 +87,9 @@ def pisa(
 		Each is cast to the dtype of the model's parameters. Default is None.
 
 	batch_size: int, optional
-		The number of sequence-reference pairs to pass through DeepLiftShap at
-		a time. Importantly, this is not the number of elements in `X` that
-		are processed simultaneously (alongside ALL their references) but the
-		total number of `X`-`reference` pairs that are processed. This means
-		that if you are in a memory-limited setting where you cannot process
-		all references for even a single sequence simultaneously that the
-		work is broken down into doing only a few references at a time. Default
+		The number of outputs to explain at a time. Each example-reference pair
+		is run on its own, copied once for each output in the batch, so a
+		forward pass holds `2 * min(batch_size, n_outputs)` sequences. Default
 		is 32.
 
 	references: func or torch.Tensor, optional
@@ -191,10 +187,8 @@ def pisa(
 	length)`, wrap it to return `(batch, length)` for one task, e.g.,
 	`model(X)[:, task]`.
 
-	The returned `attributions` and `references` tensors are produced via
-	`torch.stack` over per-example accumulators and may live on the input
-	device rather than CPU in some return paths; explicit `.cpu()` is
-	advisable when consuming results on a non-CUDA host.
+	Attributions are returned on the CPU, except with `raw_outputs=True`, where
+	they are left on `device`. Returned references are always left on `device`.
 	"""
 
 	_validate_input(X, "X", shape=(-1, -1, -1), ohe=True)

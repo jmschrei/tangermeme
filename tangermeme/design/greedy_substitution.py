@@ -44,10 +44,11 @@ def greedy_substitution(
 
 	This design function will greedily add motifs to achieve a desired output
 	from the model. Each round, the function will iterate through all possible
-	motifs, substitute each one with the given spacing, and keep the one whose
-	loss function is the smallest. This process will continue until either the
+	motifs, substitute each one at every allowed position, and keep the edit
+	whose loss is the smallest. This process will continue until either the
 	maximum number of iterations is reached (at which point, `max_iter` motifs
-	will have been inserted into the sequence) or the loss falls below `tol`.
+	will have been inserted into the sequence) or the improvement in the loss is
+	no more than `tol`.
 
 	Accordingly, the choice of loss function and desired output from the model
 	is crucial for good design. Usually, the loss function can be Euclidean
