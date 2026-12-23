@@ -62,11 +62,11 @@ def beam_substitution(
 	sequence), all resulting complete sequences are scored by their absolute
 	loss, and the global top-`beam_size` are kept as the next beam. The current
 	beam members are themselves carried forward as candidates, so the beam never
-	regresses. Identical sequences are de-duplicated before pruning so that the
-	beam does not collapse onto a single sequence. Setting `beam_size=1` recovers
-	`greedy_substitution`; larger beams hedge across multiple trajectories and
-	can recover good multi-edit combinations that the greedy method prunes away
-	after a locally-suboptimal first edit.
+	regresses. A sequence reached by more than one edit is kept once, so that the
+	beam holds `beam_size` distinct sequences whenever the edits make that many.
+	Setting `beam_size=1` recovers `greedy_substitution`; larger beams hedge
+	across multiple trajectories and can recover good multi-edit combinations
+	that the greedy method prunes away after a locally-suboptimal first edit.
 
 	As with `greedy_substitution`, the choice of loss function and desired output
 	is crucial. Usually the loss can be Euclidean distance, but for models with
@@ -139,7 +139,7 @@ def beam_substitution(
 	n_best: int, optional
 		The number of sequences to return at the end, ranked from the lowest
 		loss to the highest loss. Must be no larger than `beam_size`; if larger,
-		it is clamped to the number of distinct sequences in the final beam.
+		it is clamped to the number of sequences in the final beam.
 		Default is 1.
 
 	tol: float, optional
@@ -239,15 +239,24 @@ def beam_substitution(
 
 		tic = time.time()
 
-		# A min-heap of this round's `beam_size` best candidates, as (score,
-		# counter, beam_idx, motif_idx, pos), score being the negated loss.
+		# A min-heap of this round's `beam_size` best distinct candidates, as
+		# (score, counter, beam_idx, motif_idx, pos), score being the negated
+		# loss. `seen` holds the bytes of each sequence that has been pushed; one
+		# that has since left the heap scored below `beam_size` others.
 		# The unique counter breaks ties before the other fields are compared.
 		# motif_idx == -1 keeps a beam member unchanged.
 		pq = []
+		seen = set()
 		counter = 0
 
-		def _consider(score, beam_idx, motif_idx, pos):
+		def _consider(score, seq, beam_idx, motif_idx, pos):
 			nonlocal counter
+
+			key = seq.numpy(force=True).tobytes()
+			if key in seen:
+				return
+
+			seen.add(key)
 			entry = (score, counter, beam_idx, motif_idx, pos)
 			counter += 1
 			if len(pq) < beam_size:
@@ -256,7 +265,7 @@ def beam_substitution(
 				heapq.heappushpop(pq, entry)
 
 		for beam_idx, (b_loss, Xb) in enumerate(beam):
-			_consider(-b_loss, beam_idx, -1, -1)
+			_consider(-b_loss, Xb[0], beam_idx, -1, -1)
 
 			for idx, motif in enumerate(tqdm(motifs, disable=not verbose)):
 				motif_ohe = one_hot_encode(motif, alphabet=alphabet).numpy()
@@ -280,19 +289,18 @@ def beam_substitution(
 
 				loss_curr = _seq_loss(y_hat)
 
-				# Only the `beam_size` lowest-loss positions for this motif can
-				# ever survive a beam of this size, so prune before pushing.
-				k = min(beam_size, loss_curr.shape[0])
-				top = torch.topk(-loss_curr, k).indices
-				for pos in top:
-					_consider(float(-loss_curr[pos]), beam_idx, idx,
+				# From the lowest loss up, until no later one can enter the heap.
+				scores, order = torch.sort(-loss_curr, descending=True,
+					stable=True)
+				for score, pos in zip(scores.tolist(), order.tolist()):
+					if len(pq) == beam_size and score <= pq[0][0]:
+						break
+
+					_consider(score, X_[pos], beam_idx, idx,
 						int(input_idxs[pos]))
 
-		# Reconstruct sequences best-first and de-duplicate identical ones so
-		# the beam keeps `beam_size` distinct trajectories.
 		entries = sorted(pq, key=lambda e: (-e[0], e[1]))
 		new_beam = []
-		seen = set()
 		for score, _, beam_idx, motif_idx, pos in entries:
 			if motif_idx == -1:
 				seq = torch.clone(beam[beam_idx][1])
@@ -300,11 +308,6 @@ def beam_substitution(
 				seq = substitute(beam[beam_idx][1], motifs[motif_idx],
 					start=pos, alphabet=alphabet)
 
-			key = seq.numpy(force=True).tobytes()
-			if key in seen:
-				continue
-
-			seen.add(key)
 			new_beam.append((-score, seq))
 
 		beam = new_beam
