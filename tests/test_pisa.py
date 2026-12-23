@@ -1218,3 +1218,88 @@ def test_pisa_packed_mixed_references(X, device):
 	assert torch.equal(X_attr_packed, X_attr)
 	assert isinstance(refs_packed, torch.Tensor)
 	assert torch.equal(refs_packed, refs)
+
+
+@pytest.mark.parametrize("dtype", [torch.int8, torch.float32, torch.float64])
+@pytest.mark.parametrize("model_dtype", [torch.float32, torch.float64])
+def test_pisa_input_dtypes(X, references, device, dtype, model_dtype):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 3)).to(model_dtype)
+	expected = pisa(model, X.to(model_dtype),
+		references=references.to(model_dtype), device=device)
+
+	X_attr = pisa(model, X.to(dtype), references=references.to(dtype),
+		device=device)
+
+	assert X_attr.dtype == model_dtype
+	assert_array_almost_equal(X_attr, expected, 6)
+
+
+def test_pisa_no_parameters_keeps_dtype(X, references, device):
+	class Weighted(torch.nn.Module):
+		def forward(self, X):
+			return (X * torch.arange(100, device=X.device)).sum(dim=1)[:, :5]
+
+	for dtype in torch.float32, torch.float64:
+		X_attr = pisa(Weighted(), X.to(dtype), references=references.to(dtype),
+			device=device)
+		assert X_attr.dtype == dtype
+
+
+def test_pisa_args_dtype(X, references, device):
+	torch.manual_seed(0)
+	model = FlattenDense(n_outputs=3).double()
+	alpha = torch.tensor([[2.0], [3.0]])
+
+	X_attr = pisa(model, X, args=(alpha,), references=references,
+		device=device)
+	X_attr_ = pisa(model, X.double(), args=(alpha.double(),),
+		references=references.double(), device=device)
+
+	assert_array_almost_equal(X_attr, X_attr_, 6)
+
+
+def test_pisa_no_grad(X, references, device):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 3))
+	expected = pisa(model, X, references=references, device=device)
+
+	with torch.no_grad():
+		X_attr = pisa(model, X, references=references, device=device)
+
+	assert_array_almost_equal(X_attr, expected, 6)
+
+
+def test_pisa_relative_convergence_warning(X, references, device):
+	class FunctionalReLU(torch.nn.Module):
+		def __init__(self, scale):
+			super().__init__()
+			self.conv = torch.nn.Conv1d(4, 8, 7)
+			self.dense = torch.nn.Linear(8 * 94, 40)
+			with torch.no_grad():
+				self.dense.weight *= scale
+
+		def forward(self, X):
+			return self.dense(torch.relu(self.conv(X)).flatten(1))
+
+	# The outputs are too small for the absolute threshold to be reached.
+	torch.manual_seed(0)
+	with pytest.warns(RuntimeWarning, match="no DeepLIFT rule") as record:
+		pisa(FunctionalReLU(1e-4), X, references=references, device=device)
+	assert not any("too high" in str(w.message) for w in record)
+
+	# One warning per example, however many batches its outputs take.
+	assert len(record) == X.shape[0]
+
+	# A model whose operations all have rules raises neither, even where an
+	# output does not differ from the reference.
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 40))
+	with torch.no_grad():
+		model[-1].weight *= 1e-4
+		model[-1].weight[:35] = 0
+	with warnings.catch_warnings():
+		warnings.simplefilter("error", category=RuntimeWarning)
+		pisa(model, X, references=references, device=device)

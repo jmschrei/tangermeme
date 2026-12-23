@@ -16,6 +16,13 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+deep_lift_shap and pisa
+-----------------------
+
+	- ``pisa`` casts ``X``, ``references`` and ``args`` to the dtype of the model's parameters, as ``deep_lift_shap`` does. An int8 ``X`` or ``references`` raised ``only Tensors of floating point dtype can require gradients``, and float32 inputs to a float64 model raised a dtype mismatch.
+	- ``pisa`` raises the relative convergence warning that ``deep_lift_shap`` raises, once per example, when the mean convergence delta exceeds 1% of the mean absolute output difference. Without it, an operation with no DeepLIFT rule went unreported in a model whose outputs are small.
+	- ``deep_lift_shap`` and ``pisa`` can be called under ``torch.no_grad()``, where they raised an error.
+
 
 Version 1.7.0
 =============

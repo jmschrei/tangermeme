@@ -76,14 +76,15 @@ def pisa(
 	X: torch.tensor, shape=(-1, len(alphabet), length), or PackedSequence
 		A set of one-hot encoded sequences to calculate attribution values
 		for, or a PackedSequence with one batch axis, of which each sequence
-		is decoded in the dtype of the model's parameters.
+		is decoded in the dtype of the model's parameters. Each sequence is
+		cast to that dtype, so an int8 tensor saves memory.
 
 	args: tuple or None, optional
 		An optional set of additional arguments to pass into the model. If
 		provided, each element in the tuple or list is one input to the model
 		and the element must be formatted to be the same batch size as `X`. If
 		None, no additional arguments are passed into the forward function.
-		Default is None.
+		Each is cast to the dtype of the model's parameters. Default is None.
 
 	batch_size: int, optional
 		The number of sequence-reference pairs to pass through DeepLiftShap at
@@ -128,8 +129,10 @@ def pisa(
 		A threshold on the convergence delta that will always raise a warning
 		if the delta is larger than it. Normal deltas are in the range of
 		1e-6 to 1e-8. Note that convergence deltas are calculated on the
-		gradients prior to the aggr_func being applied to them. Default 
-		is 0.001. 
+		gradients prior to the aggr_func being applied to them. Because the
+		threshold is absolute, a second warning, not controlled by this value,
+		is raised when the mean delta of an example exceeds 1% of the mean
+		absolute output difference. Default is 0.001.
 
 	additional_nonlinear_ops: dict or None, optional
 		If additional nonlinear ops need to be added to the dictionary of
@@ -212,7 +215,13 @@ def pisa(
 				X.shape[2]), ohe=True, allow_N=True, ohe_dim=-2)
 			n_shuffles = references.shape[1]
 
-		dtype = next(model.parameters(), torch.zeros(1)).dtype
+		param = next(model.parameters(), None)
+		if param is not None:
+			dtype = param.dtype
+		elif isinstance(X, torch.Tensor) and X.is_floating_point():
+			dtype = X.dtype
+		else:
+			dtype = torch.float32
 		return_packed = (isinstance(X, PackedSequence) or
 			isinstance(references, PackedSequence))
 
@@ -225,7 +234,7 @@ def pisa(
 			if isinstance(X, PackedSequence):
 				_X = X[i:i+1].to_one_hot(dtype=dtype, device=device)
 			else:
-				_X = X[i:i+1].to(device)
+				_X = X[i:i+1].to(device).type(dtype)
 
 			_X = _X.requires_grad_()
 
@@ -239,7 +248,7 @@ def pisa(
 				_references = references(_X.cpu(), n=n_shuffles, 
 					random_state=random_state)[0]
 
-			_references = _references.to(device).requires_grad_()
+			_references = _references.to(device).type(dtype).requires_grad_()
 			if return_references:
 				return_packed = _keep_references(references_,
 					_references.detach().unsqueeze(0), return_packed)
@@ -247,10 +256,10 @@ def pisa(
 			# Pull out the additional arguments for this example, if additional
 			# arguments are being provided, keeping the batch axis so that each
 			# can be expanded to the batch of `X_` below
-			_args = None if args is None else tuple([a[i].unsqueeze(0).to(device)
-				for a in args])
+			_args = None if args is None else tuple([a[i].unsqueeze(0).to(device
+				).type(dtype) for a in args])
 
-			multipliers = []
+			multipliers, deltas, output_diffs = [], [], []
 
 			# Loop over all of the shuffles for each example
 			for j in range(n_shuffles):
@@ -258,15 +267,15 @@ def pisa(
 				# the same, so extract those single elements and expand them to
 				# be the batch size.
 
-				x = _X.expand(batch_size, -1, -1)
-				r = _references[j:j+1].expand(batch_size, -1, -1)
-				xr = (x[:1] - r[:1])
-
-				X_ = torch.cat([x, r])
-
 				model.apply(_reset_caches)
 
 				with torch.autograd.set_grad_enabled(True):
+					x = _X.expand(batch_size, -1, -1)
+					r = _references[j:j+1].expand(batch_size, -1, -1)
+					xr = (x[:1] - r[:1])
+
+					X_ = torch.cat([x, r])
+
 					if _args is not None:
 						# A new name, since the next shuffle reuses `_args`.
 						_args_batched = tuple(arg.expand(X_.shape[0], *arg.shape[1:])
@@ -296,6 +305,8 @@ def pisa(
 						input_diff = torch.sum(xr * multipliers_[:b], dim=(1, 2))
 
 						convergence_deltas = abs(output_diff - input_diff)
+						deltas.append(convergence_deltas.detach())
+						output_diffs.append(output_diff.detach().abs())
 						if torch.any(convergence_deltas > warning_threshold):
 							warnings.warn("Convergence deltas too high: " +   
 								str(convergence_deltas), RuntimeWarning)
@@ -312,13 +323,26 @@ def pisa(
 
 						_multipliers.append(multipliers_[:b])                  
 
-				# Discard the accumulated graph
-				torch.autograd.grad(y[:1, :1].sum(), x, retain_graph=False)[0]
+					# Discard the accumulated graph
+					torch.autograd.grad(y[:1, :1].sum(), x, retain_graph=False)[0]
 
 				# Keep the multipliers across each output
 				multipliers.append(torch.cat(_multipliers, dim=0))
 
 			attr = torch.stack(multipliers, dim=0)
+
+			# Compared over all of the outputs and references of an example,
+			# since the outputs of one batch may hardly differ from the
+			# reference.
+			relative = torch.cat(deltas).mean() / torch.cat(output_diffs
+				).mean().clamp_min(1e-12)
+			if relative > 0.01:
+				warnings.warn("Convergence deltas are {:.1%} of the output "
+					"differences: an operation in the model has no DeepLIFT "
+					"rule and is being treated as linear. See "
+					"additional_nonlinear_ops.".format(relative.item()),
+					RuntimeWarning)
+
 			if not raw_outputs:
 				attr = attr.mean(dim=0)
 				if not hypothetical:
