@@ -112,6 +112,15 @@ seqlet
 
 	- Both seqlet callers take tensors on a CUDA device, tensors that require a gradient, and float16 and bfloat16 tensors, which raised errors. Neither calls numpy functions on tensors, which gave a ``DeprecationWarning`` about ``__array_wrap__`` with numpy 2.
 
+plot
+----
+
+	- ``plot_logo`` and ``interactive_logo`` take ``start`` without ``end`` and ``end`` without ``start``. The logo was cut only when both were given, but the annotations were placed as if it had been, so ``plot_logo(X_attr, annotations=hits, start=50)`` drew the whole sequence with each label 50 positions to the left of its characters.
+
+	- ``plot_pwm`` draws the characters of ``alphabet`` and measures information against a uniform background over them. It drew ``ACGT`` for any alphabet of four characters, and raised an ``IndexError`` for longer ones.
+
+	- ``plot_categorical_scatter`` takes ``colors``, which raised an ``UnboundLocalError``.
+
 
 Version 1.7.0
 =============

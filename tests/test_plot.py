@@ -95,6 +95,46 @@ def test_plot_logo_start_end_slicing(X_attr):
 		ax_slice.collections[0].get_facecolors())
 
 
+def _drawn(ax):
+	"""The limits, glyphs, colors, labels and bars drawn on an axes."""
+
+	glyphs = ax.collections[0]
+	return (ax.get_xlim(), ax.get_ylim(),
+		[path.vertices.tolist() for path in glyphs.get_paths()],
+		glyphs.get_facecolors().tolist(),
+		[(text.get_text(), text.get_position()) for text in ax.texts],
+		[line.get_xydata().tolist() for line in ax.lines])
+
+
+@pytest.mark.parametrize("func", [plot_logo, interactive_logo])
+@pytest.mark.parametrize("window, full", [
+	({'start': 10}, {'start': 10, 'end': 50}),
+	({'end': 40}, {'start': 0, 'end': 40}),
+	({'start': 0}, {}),
+	({'end': 50}, {}),
+])
+def test_logo_one_sided_window(X_attr, func, window, full):
+	"""Leaving out `start` or `end` is the same as giving that end of the
+	sequence."""
+
+	if func is interactive_logo:
+		pytest.importorskip("mpld3")
+
+	annotations = pandas.DataFrame({'motif_name': ['a', 'b'],
+		'start': [12, 30], 'end': [20, 38], 'score': [1.0, 2.0]})
+	color = numpy.arange(50.0)
+	_, ax = plt.subplots()
+	_, ax_full = plt.subplots()
+
+	func(X_attr, ax=ax, annotations=annotations, color=color, **window)
+	func(X_attr, ax=ax_full, annotations=annotations, color=color, **full)
+
+	length = full.get('end', 50) - full.get('start', 0)
+	assert ax.get_xlim() == (-0.1, length)
+	assert len(ax.texts) == 2
+	assert _drawn(ax) == _drawn(ax_full)
+
+
 def test_plot_logo_all_zero_attributions():
 	X = torch.zeros(4, 30)
 	ax = plot_logo(X)
@@ -307,6 +347,29 @@ def test_plot_pwm_smoke():
 	assert ax.get_ylim() == pytest.approx((0, ic), abs=1e-5)
 
 
+def test_plot_pwm_alphabet(monkeypatch):
+	# The characters come from `alphabet`, and a position holding a single
+	# character out of K has log2(K) bits.
+	import tangermeme.plot
+
+	drawn = []
+
+	def spy(char, *args, **kwargs):
+		drawn.append(char)
+		return get_glyph_path(char, *args, **kwargs)
+
+	monkeypatch.setattr(tangermeme.plot, "get_glyph_path", spy)
+
+	for alphabet in ("ACGU", "ACDEF"):
+		drawn.clear()
+		_, ax = plt.subplots()
+		plot_pwm(numpy.eye(len(alphabet)), ax=ax, alphabet=list(alphabet))
+
+		assert drawn == list(alphabet)
+		assert ax.get_ylim() == pytest.approx((0, numpy.log2(len(alphabet))),
+			abs=1e-5)
+
+
 def test_place_new_box_does_not_mutate_input():
 	from tangermeme.plot import place_new_box
 	from matplotlib.transforms import Bbox
@@ -390,6 +453,19 @@ def test_plot_categorical_scatter_defaults_to_gca():
 	plt.sca(ax)
 	returned = plot_categorical_scatter(X)
 	assert returned is ax
+
+
+def test_plot_categorical_scatter_colors():
+	from tangermeme.plot import plot_categorical_scatter
+
+	colors = ['red', 'blue', 'black', 'green']
+	_, ax = plt.subplots()
+	plot_categorical_scatter(torch.eye(4), ax=ax, colors=colors)
+
+	assert len(ax.collections) == 4
+	for points, color in zip(ax.collections, colors):
+		numpy.testing.assert_array_equal(points.get_facecolors(),
+			[matplotlib.colors.to_rgba(color)])
 
 
 def test_plot_pwm_respects_ax():
