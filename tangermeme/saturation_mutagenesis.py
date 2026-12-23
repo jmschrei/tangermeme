@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import time
 import warnings
 from collections.abc import Callable
@@ -29,6 +28,11 @@ from .utils import TangermemeWarning
 # time than this, in seconds, since capturing and checking the model could
 # take longer than it saves.
 _FAST_MIN_SECONDS = 30.0
+
+# The most characters-by-positions values held at once in the one-hot copies
+# of a sequence, one copy per edit. The copies of a whole sequence grow with
+# the square of its length.
+_MAX_EDITED_VALUES = 2**26
 
 # fast=True is used only when it takes at most this fraction of the time
 # fast=False takes on the same batch of edits.
@@ -192,6 +196,15 @@ def _edited_inputs(X, args, i, edit_chars, edit_positions):
 	return X_, args_
 
 
+def _edit_chunks(n_edits, batch_size, n_values):
+	"""Slices over the edits whose copies are built together: as many whole
+	batches as fit in `_MAX_EDITED_VALUES`, for copies of `n_values` values, so
+	that every batch holds the edits it would hold without the chunks."""
+
+	step = batch_size * max(1, _MAX_EDITED_VALUES // (batch_size * n_values))
+	return [slice(i, i + step) for i in range(0, n_edits, step)]
+
+
 def _fill_identity(y0, i, edits, y_edits):
 	"""Scatter the predictions for one sequence's edits into the full
 	[character, position] grid, filling the identity slots with y0[i]."""
@@ -207,6 +220,16 @@ def _fill_identity(y0, i, edits, y_edits):
 			y_hat_h[edits] = y_edit
 
 	return y_hat_
+
+
+def _cat_outputs(ys):
+	"""Concatenate predictions along the batch, for each model output."""
+
+	if len(ys) == 1:
+		return ys[0]
+	if isinstance(ys[0], torch.Tensor):
+		return torch.cat(ys)
+	return [torch.cat(y_) for y_ in zip(*ys)]
 
 
 def _stack_y_hat(y_hat, n_examples, n_chars, width):
@@ -552,13 +575,11 @@ def saturation_mutagenesis(
 
 	end = _check_span(start, end, X.shape[-1])
 
-	with contextlib.ExitStack() as stack:
+	# The fast path holds the model's parameters, and `predict` runs once per
+	# chunk of edits, so the model stays on the device for the whole call.
+	with _preserve_model_state(model, _resolve_device(device)):
 		fast_path, y_first, n_first = None, None, 0
 		if fast:
-			# The fast path holds the model's parameters, so the model stays
-			# on the device for the whole call rather than for each batch.
-			stack.enter_context(_preserve_model_state(model,
-				_resolve_device(device)))
 			fast_path, y_first, n_first = _fast_path(model, X, args, start,
 				end, batch_size, dtype, device, func)
 
@@ -577,22 +598,29 @@ def saturation_mutagenesis(
 				y_edits = fast_path.predict_edits(i, edit_chars, edit_positions,
 					batch_size, func)
 			else:
-				X_, args_ = _edited_inputs(X, args, i, edit_chars,
-					edit_positions)
-				y_edits = predict(model, X_, args=args_, func=func,
-					batch_size=batch_size, dtype=dtype, device=device)
+				y_edits = []
+				for chunk in _edit_chunks(len(edit_chars), batch_size,
+					X[i].numel()):
+					X_, args_ = _edited_inputs(X, args, i, edit_chars[chunk],
+						edit_positions[chunk])
+					y_edits.append(predict(model, X_, args=args_, func=func,
+						batch_size=batch_size, dtype=dtype, device=device))
+				y_edits = _cat_outputs(y_edits)
 
 			if k > 0 and edit_chars.shape[0] > 0:
-				if isinstance(y_edits, torch.Tensor):
-					y_edits = torch.cat([y_first, y_edits])
-				else:
-					y_edits = [torch.cat(y_) for y_ in zip(y_first, y_edits)]
+				y_edits = _cat_outputs([y_first, y_edits])
 
-			y_hat.append(_fill_identity(y0, i, edits, y_edits))
-
-	y_hat = _stack_y_hat(y_hat, X.shape[0], X.shape[1], end-start)
+			y_hat_ = _fill_identity(y0, i, edits, y_edits)
+			if not raw_outputs:
+				# Scored here so that the predictions of one sequence are held
+				# at a time.
+				y_hat_ = _attribution_score(y0[i:i+1], y_hat_.reshape(1,
+					X.shape[1], end-start, *y_hat_.shape[1:]), target)
+			y_hat.append(y_hat_)
 
 	if not raw_outputs:
-		attr = _attribution_score(y0, y_hat, target)
+		attr = torch.cat(y_hat)
 		return X[:, :, start:end] * attr if not hypothetical else attr
+
+	y_hat = _stack_y_hat(y_hat, X.shape[0], X.shape[1], end-start)
 	return SaturationMutagenesisRawResult(y0=y0, y_hat=y_hat)
