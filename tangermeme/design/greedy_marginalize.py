@@ -17,6 +17,7 @@ from ..utils import _cast_as_tensor
 from ..utils import _cat_packed
 from ..utils import one_hot_encode
 from ..utils import PackedSequence
+from ..utils import _check_alphabet
 from ..utils import reverse_complement as rc
 
 from ..ersatz import substitute
@@ -138,7 +139,9 @@ def greedy_marginalize(
 		the returned tensor will have a 1 at index 0 if the character was 'A'.
 		The motifs and the returned sequence are one-hot encoded with it,
 		and a character of a motif that is in neither the alphabet nor N
-		raises a ValueError. Default is ['A', 'C', 'G', 'T'].
+		raises a ValueError. A PackedSequence `X` must have this alphabet,
+		where T and U are the same base, or a ValueError is raised. Default is
+		['A', 'C', 'G', 'T'].
 
 	batch_size: int, optional
 		The number of examples to make predictions for at a time. On CUDA a batch
@@ -166,7 +169,9 @@ def greedy_marginalize(
 	if y.ndim == 1:
 		y = y.unsqueeze(0)
 
+	_check_alphabet(X, alphabet)
 	packed = isinstance(X, PackedSequence)
+	packed_alphabet = X.alphabet if packed else None
 	if not packed:
 		X = torch.clone(X)
 
@@ -280,4 +285,4 @@ def greedy_marginalize(
 				Xn[pos+i] = char
 	Xn = ''.join(Xn).strip("N")
 	X = one_hot_encode(Xn, alphabet=alphabet)
-	return PackedSequence.from_one_hot(X, alphabet) if packed else X
+	return PackedSequence.from_one_hot(X, packed_alphabet) if packed else X

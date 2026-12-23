@@ -540,7 +540,7 @@ def test_pisa_preserves_model_state(X, device):
 	for module in model.modules():
 		assert not hasattr(module, "_NON_LINEAR_OPS"), \
 			"_NON_LINEAR_OPS attribute leaked onto module"
-		assert len(getattr(module, "handles", [])) == 0
+		assert not hasattr(module, "_dls_handles")
 		assert len(module._forward_hooks) == 0
 		assert len(module._backward_hooks) == 0
 
@@ -1154,7 +1154,7 @@ def test_pisa_shared_module_cleanup(X):
 	pisa(model, X[:1, :, :12], device='cpu', n_shuffles=1, random_state=0)
 
 	for module in model.modules():
-		for name in ("handles", "_dls_handles", "_caches",
+		for name in ("_dls_handles", "_caches",
 			"_fwd_counter", "_bw_idx", "_staged", "input", "output", "left", "right"):
 			assert name not in module.__dict__
 
@@ -1344,3 +1344,26 @@ def test_pisa_passes(X, references, device, n_outputs, batch_size):
 	assert rows == [2 * min(batch_size, n_outputs)] * 5
 	assert len(backwards) == 5 * n_batches
 	assert_array_almost_equal(X_attr, expected, 4)
+
+
+class _BufferConv(torch.nn.Module):
+	"""A float64 model whose only weights are a buffer."""
+
+	def __init__(self):
+		super().__init__()
+		self.register_buffer("weight", torch.randn(3, 4, 5,
+			dtype=torch.float64))
+
+	def forward(self, X):
+		return torch.nn.functional.conv1d(X, self.weight).sum(dim=1)
+
+
+def test_pisa_float64_buffers_no_parameters(X, device):
+	torch.manual_seed(0)
+	model = _BufferConv()
+
+	X_attr = pisa(model, X[:2, :, :20].double(), n_shuffles=2,
+		random_state=0, device=device)
+
+	assert X_attr.shape == (2, 16, 4, 20)
+	assert X_attr.dtype == torch.float64

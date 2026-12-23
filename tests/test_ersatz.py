@@ -1848,3 +1848,19 @@ def test_dinucleotide_shuffle_n_jobs_keeps_torch_threads():
 		"from tangermeme.ersatz import dinucleotide_shuffle\n"
 		"X = random_one_hot((64, 4, 1000), random_state=0)\n"
 		"dinucleotide_shuffle(X, n=20, n_jobs=2, random_state=0)\n") == 1
+
+
+@pytest.mark.parametrize("func, args", [(insert, ("ACGG",)),
+	(substitute, ("ACGG",)), (multisubstitute, (["AC", "GG"], 1))])
+def test_packed_string_motif_alphabet(func, args):
+	X = random_one_hot((2, 4, 16), random_state=0)
+	alphabet = ('T', 'G', 'C', 'A')
+	X_packed = PackedSequence.from_one_hot(X, alphabet=alphabet)
+
+	with pytest.raises(ValueError, match="alphabet"):
+		func(X_packed, *args, start=0)
+
+	expected = func(X, *args, start=0, alphabet=list(alphabet))
+	Y = func(X_packed, *args, start=0, alphabet=list(alphabet))
+	assert Y.alphabet == alphabet
+	assert (Y.to_one_hot() == expected).all()

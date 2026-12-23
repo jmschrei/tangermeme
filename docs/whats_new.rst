@@ -57,6 +57,8 @@ deep_lift_shap, pisa and saliency
 
 	- ``deep_lift_shap`` and ``pisa`` can be called under ``torch.no_grad()``, where they raised an error.
 
+	- ``pisa`` takes a model whose weights are all float64 buffers, where it raised a dtype mismatch.
+
 	- ``pisa`` is faster when a model has few outputs. It ran one more backward pass per reference, only to free the graph, and ran ``batch_size`` copies of each example-reference pair even for a model with fewer outputs. On a small convolutional model with 200 bp inputs and the default ``batch_size``, a call takes 0.07x as long with 1 output and 0.16x with 8 on one CPU thread, and 0.76x and 0.86x on an H200. On a CUDA device the smaller batch can change an attribution within the kernels' rounding error.
 
 	- ``deep_lift_shap`` and ``pisa`` attach their rule to a module that already carries a full backward hook of the user's own. The module was skipped and treated as linear, so the attributions through it did not sum to the change in output. torch does not allow a hook from the older ``register_backward_hook`` beside a full one, so a module with a rule and such a hook raises its ``RuntimeError``.
@@ -137,12 +139,16 @@ ersatz
 
 	- ``insert`` takes every ``start`` from 0 to the length of the sequence. It raised a ``ValueError`` for the last positions, as many as the motif is long, as if the motif replaced characters. A motif given as a string is inserted into sequences on CUDA, which raised a ``RuntimeError``.
 
+	- ``insert``, ``substitute``, ``multisubstitute``, ``marginalize``, ``space`` and the design functions raise a ``ValueError`` when a string motif goes into a ``PackedSequence`` whose alphabet is not ``alphabet``, as ``marginalize_annotations`` does when ``X`` and ``X0`` have different alphabets. They wrote other bases than the motif's. T and U are the same base, so motifs written with T still work on RNA, and designs from a packed RNA sequence keep its alphabet, where they were labeled ACGT.
+
 	- ``local_dinucleotide_shuffle`` shuffles sequences over any four-character alphabet with the kernel for packed sequences, and returns the same shuffles. Four sequences of 20,000 bp, 20 shuffles each, took 29 ms where they took 125 ms on one thread.
 
 kmers
 -----
 
 	- ``gapped_kmers`` works on sequences with fewer distinct gapped k-mers than ``max_gkmers``. It raised a ``SystemError``, or, when a sequence had exactly one, multiplied its value by ``max_gkmers``. Such a row now holds only the gapped k-mers the sequence has.
+
+	- ``gapped_kmers`` takes scores that require a gradient, which raised a ``RuntimeError``, and no longer gives numpy 2's ``DeprecationWarning`` about ``__array_wrap__``.
 
 	- ``kmers`` and ``gapped_kmers`` take sequences and scores on CUDA, which raised errors. ``kmers`` returns its counts on the device of ``X``.
 

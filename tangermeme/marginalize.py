@@ -14,6 +14,7 @@ from .utils import _for_func
 from .utils import _position_one_hot
 from .utils import _validate_input
 from .utils import PackedSequence
+from .utils import _check_alphabet
 from .utils import one_hot_encode
 
 from .ersatz import substitute
@@ -205,6 +206,9 @@ def marginalize_annotations(
 	if len(annotations) == 0:
 		raise ValueError("marginalize_annotations requires at least one "
 			"annotation; got an empty annotations tensor.")
+
+	if isinstance(X0, PackedSequence) and isinstance(X, PackedSequence):
+		_check_alphabet(X, X0.alphabet, "that of X0")
 
 	def perturb(i, **kwargs):
 		idx, start, end = annotations[i]
