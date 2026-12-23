@@ -347,6 +347,18 @@ def test_recursive_seqlets_minimum_mass():
 	assert seqlets.loc[2, 'start'] <= 990 and seqlets.loc[2, 'end'] == 1000
 
 
+@pytest.mark.parametrize("kwargs", [{'min_seqlet_len': 0},
+	{'min_seqlet_len': -1}, {'min_seqlet_len': 10, 'max_seqlet_len': 5},
+	{'n_bins': 0}, {'n_bins': 1}])
+def test_recursive_seqlets_invalid_settings(X_laplace, kwargs):
+	"""Lengths and bin counts that no seqlet can be called with raise an
+	error that names the setting."""
+
+	name = "n_bins" if "n_bins" in kwargs else "min_seqlet_len"
+	with pytest.raises(ValueError, match=name):
+		recursive_seqlets(X_laplace, **kwargs)
+
+
 def test_recursive_seqlets_shorter_than_min_seqlet_len():
 	"""A sequence shorter than min_seqlet_len used to be indexed out of bounds.
 	"""

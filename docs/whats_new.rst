@@ -124,6 +124,10 @@ design
 seqlet
 ------
 
+	- ``recursive_seqlets`` raises a ``ValueError`` unless ``1 <= min_seqlet_len <= max_seqlet_len`` and ``n_bins`` is at least 2. A negative ``min_seqlet_len`` or an ``n_bins`` of 0 crashed the Python process, and a ``min_seqlet_len`` of 0 or above ``max_seqlet_len`` returned no seqlets.
+
+	- ``tfmodisco_seqlets`` no longer takes ``weak_threshold_for_counting_sign``, which had no effect: the threshold computed from it was never used. The seqlets are the same, and a call on 200 sequences of 2,114 bp is 1.3 times faster.
+
 	- ``tfmodisco_seqlets`` calls the same seqlets whatever the order of the examples in ``X_attr``. Its threshold for each sign is the weakest window that passes ``target_fdr``, or the strongest window when none does, as in the TF-MoDISco procedure. It took the first passing window in the order of ``X_attr``, or the last window, so the threshold was too strict or too loose by an amount that depended on the order. Seqlets change on inputs where neither ``min_passing_frac`` nor ``max_passing_frac`` sets the threshold both before and after. Above 1,000,000 windows the thresholds are set on a random subsample, which still depends on the order.
 
 	- ``tfmodisco_seqlets`` takes attributions that are all positive or all negative, where it raised a ``ValueError`` or a ``ZeroDivisionError``, and returns no seqlets for a constant input, where it raised a ``RuntimeError``.
