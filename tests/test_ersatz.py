@@ -121,6 +121,27 @@ def test_insert_raise_ends(X):
 	assert_raises(TypeError, insert, X, 'CAGCAT', 6.5)
 
 
+@pytest.mark.parametrize("packed", [False, True])
+def test_insert_near_end(packed):
+	# An insertion fits anywhere from before the first character to after the
+	# last, whatever the length of the motif.
+	sequence, motif = 'ACGTTGCATC', 'GGGG'
+	X = one_hot_encode(sequence).unsqueeze(0)
+	X = PackedSequence.from_one_hot(X) if packed else X
+	for start in range(len(sequence) + 1):
+		X_insert = insert(X, motif, start=start)
+		assert characters(X_insert[0]) == (sequence[:start] + motif +
+			sequence[start:])
+
+	assert_raises(ValueError, insert, X, motif, len(sequence) + 1)
+
+
+def test_insert_str_device(X, device):
+	X_insert = insert(X.to(device), 'CATCAG', start=3)
+	assert X_insert.device.type == device
+	assert torch.equal(X_insert.cpu(), insert(X, 'CATCAG', start=3))
+
+
 def test_insert_X_with_N(X):
 	# Unknown characters in X are all-zero columns. The insertion splices
 	# the sequence in two and so carries them through unchanged.
