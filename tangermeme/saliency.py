@@ -12,6 +12,7 @@ import torch
 from tqdm import trange
 
 from ._compat import _autocast_supported, _preserve_model_state, _resolve_device
+from ._compat import _cudnn_rnn_backward
 from .deep_lift_shap import _squeeze_output
 from .predict import _to_device
 from .utils import _accepts_packed
@@ -196,7 +197,8 @@ def saliency(
 	# The output has the shape of X, so the batches are written into one
 	# preallocated tensor rather than concatenated.
 	X_attr = None
-	with _preserve_model_state(model, device):
+	with (_preserve_model_state(model, device),
+		_cudnn_rnn_backward(model, device)):
 		batch_size = min(batch_size, X.shape[0])
 
 		for start in trange(0, X.shape[0], batch_size, disable=not verbose):

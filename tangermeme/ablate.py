@@ -15,6 +15,7 @@ from .utils import _validate_input
 from .utils import PackedSequence
 from .ersatz import shuffle
 from .predict import predict
+from .results import _map_outputs
 from .results import PerturbationResult, PerturbationAnnotationsResult
 
 
@@ -170,11 +171,8 @@ def ablate(
 	y_after = func(model, _for_func(X_flat, func), args=args_n, **kwargs,
 		**additional_func_kwargs)
 
-	if isinstance(y_after, torch.Tensor):
-		y_after = y_after.reshape(*X_perturb.shape[:2], *y_after.shape[1:])
-	else:
-		y_after = [y.reshape(*X_perturb.shape[:2], *y.shape[1:])
-			for y in y_after]
+	y_after = _map_outputs(lambda y: y.reshape(*X_perturb.shape[:2],
+		*y.shape[1:]), y_after)
 
 	return PerturbationResult(y_before=y_before, y_after=y_after)
 
@@ -211,7 +209,9 @@ def ablate_annotations(
 		the end position (0-indexed, not inclusive).
 
 	kwargs: arguments
-		Additional optional arguments to pass into the `ablate` function.
+		Additional optional arguments to pass into the `ablate` function. Each
+		tensor in `args` has one row per example in `X`, of which an annotation
+		uses the one of its example, or a single row used for every annotation.
 
 	
 	Returns
@@ -238,22 +238,19 @@ def ablate_annotations(
 		raise ValueError("ablate_annotations requires at least one annotation; "
 			"got an empty annotations tensor.")
 
+	args = kwargs.pop("args", None)
 	y_befores, y_afters = [], []
 
 	for idx, start, end in annotations:
+		args_ = None if args is None else tuple(a[idx:idx+1] if
+			a.shape[0] == X.shape[0] else a for a in args)
 		y_before, y_after = ablate(model, X[idx:idx+1], start=start, end=end,
-			**kwargs)
+			args=args_, **kwargs)
 
 		y_befores.append(y_before)
 		y_afters.append(y_after)
 
-	if isinstance(y_afters[0], torch.Tensor):
-		y_befores = torch.stack(y_befores)
-		y_afters = torch.stack(y_afters)
-	else:
-		y_befores = [torch.stack([x[i] for x in y_befores]) for i in range(len(
-			y_befores[0]))]
-		y_afters = [torch.stack([x[i] for x in y_afters]) for i in range(len(
-			y_afters[0]))]
+	y_befores = _map_outputs(lambda *y: torch.stack(y), *y_befores)
+	y_afters = _map_outputs(lambda *y: torch.stack(y), *y_afters)
 
 	return PerturbationAnnotationsResult(y_befores=y_befores, y_afters=y_afters)

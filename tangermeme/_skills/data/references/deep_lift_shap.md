@@ -40,10 +40,25 @@ dropped, any other trailing axis (a profile) raises `ValueError`. Wrap first:
   check the relative error yourself with
   `python scripts/audit_deeplift.py --model module:expr` (skill root
   relative; next section).
-- The seed fixes the references, not the kernels: on a GPU two calls with
-  the same seed differ at 1e-8 to 1e-5. For bit-identity set
-  `torch.backends.cudnn.deterministic = True` and `benchmark = False`
-  first, or compare with a tolerance.
+- The seed fixes the references, not the kernels. For bit-identical repeat
+  calls on a GPU set `torch.backends.cudnn.deterministic = True` and
+  `benchmark = False` first, or compare with a tolerance.
+- On recent NVIDIA GPUs torch runs float32 convolutions in TF32 (about three
+  digits), and `batch_size` can change whether it does. To compare GPU
+  attributions with the CPU, with float64 or across batch sizes, set
+  `torch.backends.cudnn.allow_tf32 = False` first. On an H200, 8 sequences by
+  20 references, largest error against float64 over the largest attribution:
+
+  | model | TF32 on (default) | off | time off / on |
+  |---|---|---|---|
+  | BPNet, counts | 8e-4 to 1.5e-3 | 2.4e-7 | 1.2x |
+  | Malinois | 1.0e-3 | 2.6e-7 | 1.3 to 1.6x |
+  | ChromBPNet, counts | 6.2e-4 | 3.5e-7 | 2.7 to 2.8x |
+  | Beluga | 1.3e-3 | 1.9e-5 | 3.2 to 3.3x |
+  | Sei | 5e-3 | 7.8e-4 | 5.5x |
+
+  Errors are larger where a max pool has two nearly equal inputs, or a rule
+  divides by a difference near zero; convergence deltas may not show it.
 
 ## Convergence deltas
 
