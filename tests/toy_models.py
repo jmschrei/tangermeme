@@ -907,6 +907,38 @@ class AttributeNameConv(torch.nn.Module):
 		return self.dense(h.reshape(h.shape[0], -1))
 
 
+class ConvRNN(torch.nn.Module):
+	"""conv -> relu -> two-layer LSTM or GRU -> mean over positions -> dense.
+
+	The dropout between the layers of the RNN acts only in training mode.
+	"""
+
+	def __init__(self, cls=torch.nn.LSTM, n_outputs=2):
+		super(ConvRNN, self).__init__()
+		self.conv = torch.nn.Conv1d(4, 8, 7)
+		self.relu = torch.nn.ReLU()
+		self.rnn = cls(8, 6, num_layers=2, dropout=0.5, batch_first=True)
+		self.dense = torch.nn.Linear(6, n_outputs)
+
+	def forward(self, X):
+		h = self.relu(self.conv(X)).transpose(1, 2)
+		return self.dense(self.rnn(h)[0].mean(dim=1))
+
+
+class BufferScore(torch.nn.Module):
+	"""Score a sequence with fixed weights: a buffer and no parameters."""
+
+	def __init__(self, length=100):
+		super(BufferScore, self).__init__()
+		self.register_buffer("weight", torch.linspace(-1, 1, 4 * length
+			).reshape(4, length))
+		self.relu = torch.nn.ReLU()
+
+	def forward(self, X):
+		return self.relu((X * self.weight).sum(dim=1)).sum(dim=-1,
+			keepdim=True)
+
+
 class SharedActivation(torch.nn.Module):
 	"""Two convolutions whose activation is one module called twice, or two.
 

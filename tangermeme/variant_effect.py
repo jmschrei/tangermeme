@@ -9,6 +9,7 @@ from typing import Any
 import numba
 import numpy
 import torch
+import pandas
 
 from .utils import _cast_as_tensor
 from .utils import _for_func
@@ -172,9 +173,12 @@ def substitution_effect(
 
 	# The substitutions are applied with two vectorized assignments over an
 	# example-shaped X_var, so rows that collide on the same (example,
-	# position) would each set their own 1 and leave a multi-hot column.
-	coords = substitutions[:, :2]
-	if len(torch.unique(coords, dim=0)) != len(coords):
+	# position) would each set their own 1 and leave a multi-hot column. A
+	# negative index names the same element as one counted from the start.
+	idx, pos = substitutions[:, 0].long(), substitutions[:, 1].long()
+	idx = idx + (idx < 0) * X.shape[0]
+	pos = pos + (pos < 0) * X.shape[-1]
+	if len(torch.unique(idx * 2 ** 32 + pos)) != len(idx):
 		raise ValueError("substitution_effect requires at most one "
 			"substitution per (example_idx, position); the provided "
 			"substitutions contain duplicate coordinates, which would "
@@ -540,3 +544,95 @@ def insertion_effect(
 	y_after = func(model, _for_func(X_var, func), args=args,
 		**additional_func_kwargs, **kwargs)
 	return PerturbationResult(y_before=y_before, y_after=y_after)
+
+
+def align_alleles(
+	y_alt: torch.Tensor,
+	variants: pandas.DataFrame,
+	start: int | None = None,
+) -> torch.Tensor:
+	"""Put per-position outputs of alternate alleles on reference positions.
+
+	An insertion or deletion moves the sequence to its right, so the same column
+	of an output for the reference allele and for the alternate allele are
+	different positions in the genome, and comparing them column by column
+	reports an effect at every position to the right of the variant. This
+	function moves the columns of the outputs for the alternate allele so that
+	each is at the position it has in the outputs for the reference allele. The
+	two can then be compared directly:
+
+	.. code-block:: python
+
+		X_ref, X_alt, variants = extract_variants("variants.vcf", "hg38.fa")
+		y_ref = predict(model, X_ref)
+		y_alt = align_alleles(predict(model, X_alt), variants)
+		delta = y_alt - y_ref
+
+	The first base of ALT is paired with the first base of REF, the second with
+	the second, and so on for as many bases as the shorter allele has. The
+	columns of the remaining bases of ALT, which are inserted, are removed. The
+	columns of the remaining bases of REF, which are deleted, are NaN, as are the
+	last columns after an insertion, which the output for the alternate allele
+	does not reach. Use NaN-aware reductions, such as `torch.nansum`, on the
+	result. Outputs of variants whose alleles have the same length are returned
+	unchanged.
+
+	This needs one output column for each position in the sequence. Outputs
+	where a column covers a bin of several positions are not supported, because
+	an insertion or deletion changes which positions fall in each bin.
+
+
+	Parameters
+	----------
+	y_alt: torch.Tensor, shape=(n, ..., length)
+		The outputs for the alternate alleles, such as predicted profiles or
+		attributions, of a floating point dtype.
+
+	variants: pandas.DataFrame, n rows
+		The variant each row of `y_alt` is for, with columns REF and ALT that
+		hold one allele each, as returned by `tangermeme.io.extract_variants`.
+
+	start: int or None, optional
+		The column of the output that holds the first base of REF. If None,
+		`length // 2`, which is where `extract_variants` puts it when the output
+		is centered in the input. Default is None.
+
+
+	Returns
+	-------
+	y_aligned: torch.Tensor, shape=(n, ..., length)
+		The outputs for the alternate alleles, where column i is for the same
+		position as column i of the outputs for the reference alleles.
+	"""
+
+	if len(variants) != len(y_alt):
+		raise ValueError("y_alt and variants must have the same number of rows; "
+			"got {} and {}.".format(len(y_alt), len(variants)))
+
+	if not y_alt.is_floating_point():
+		raise ValueError("y_alt must have a floating point dtype to hold NaN; "
+			"got {}.".format(y_alt.dtype))
+
+	length = y_alt.shape[-1]
+	if start is None:
+		start = length // 2
+
+	lengths = pandas.DataFrame({
+		'n_ref': [len(ref) for ref in variants['REF']],
+		'n_alt': [len(alt) for alt in variants['ALT']]})
+	lengths = lengths[lengths['n_ref'] != lengths['n_alt']]
+
+	cols = torch.arange(length, device=y_alt.device)
+	y_aligned = y_alt.clone()
+	for (n_ref, n_alt), group in lengths.groupby(['n_ref', 'n_alt']):
+		# The column of y_alt that each reference column comes from
+		idxs = torch.where(cols < start + n_ref, cols, cols - n_ref + n_alt)
+		is_missing = ((cols >= start + n_alt) & (cols < start + n_ref) |
+			(idxs < 0) | (idxs >= length))
+
+		rows = torch.from_numpy(group.index.to_numpy(copy=True)).to(
+			y_alt.device)
+		y_aligned[rows] = y_alt[rows][..., idxs.masked_fill(is_missing, 0)
+			].masked_fill(is_missing, float('nan'))
+
+	return y_aligned

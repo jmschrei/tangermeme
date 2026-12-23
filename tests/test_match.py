@@ -1,6 +1,8 @@
 # test_match.py
 # Contact: Jacob Schreiber <jmschreiber91@gmail.com>
 
+import pathlib
+
 import numpy
 import torch
 import pandas
@@ -9,12 +11,14 @@ import pytest
 from tangermeme.utils import characters
 from tangermeme.utils import one_hot_encode
 from tangermeme.utils import random_one_hot
+from tangermeme.utils import TangermemeWarning
 
 from tangermeme.io import extract_loci
 
 from tangermeme.match import _calculate_char_perc
 from tangermeme.match import _counts_from_coords
 from tangermeme.match import _extract_and_filter_chrom
+from tangermeme.match import _gc_n_percs
 from tangermeme.match import extract_matching_loci
 
 from .bigwig_writer import write_raw_bigwig
@@ -102,6 +106,36 @@ def test_extract_and_filter_chrom(chrom, in_window, max_n_perc, expected):
 
 	assert isinstance(regions, dict)
 	assert regions == expected
+
+
+@pytest.mark.parametrize("chunk", [1, 100, 10 ** 6])
+def test_gc_n_percs(tmp_path, monkeypatch, chunk):
+	# The fractions are bitwise those of counting the characters of each
+	# upper-cased window, for lower case and characters other than ACGTN, and
+	# with either kind of line end.
+	monkeypatch.setattr("tangermeme.utils._CHUNK_POSITIONS", chunk)
+	rng = numpy.random.RandomState(0)
+	sequences = {chrom: ''.join(rng.choice(list('ACGTNacgtnRYk*-'), length))
+		for chrom, length in (('a', 500), ('b', 301))}
+
+	chroms = rng.choice(['a', 'b'], 60).tolist()
+	starts = [rng.randint(0, len(sequences[chrom]) - 36) for chrom in chroms]
+	windows = [sequences[chrom][start:start+37].upper() for chrom, start in
+		zip(chroms, starts)]
+
+	for end in '\n', '\r\n':
+		path = tmp_path / "{}.fa".format(len(end))
+		path.write_bytes(''.join('>' + chrom + end + ''.join(
+			sequence[i:i+50] + end for i in range(0, len(sequence), 50))
+			for chrom, sequence in sequences.items()).encode())
+
+		gc, n = _gc_n_percs(str(path), chroms, starts, 37)
+		assert gc.tolist() == [(w.count('G') + w.count('C')) / 37 for w in
+			windows]
+		assert n.tolist() == [w.count('N') / 37 for w in windows]
+
+	gc, n = _gc_n_percs(str(path), [], [], 37)
+	assert gc.shape == n.shape == (0,)
 
 
 def test_extract_and_filter_chrom_gc_content():
@@ -327,6 +361,67 @@ def test_extract_matching_loci_N(max_n_perc, chroms, starts, ends):
 	assert tuple(regions['end']) == ends
 
 
+def test_extract_matching_loci_max_n_perc_boundary():
+	# A locus with exactly max_n_perc unknown characters is kept, as a
+	# background region is. Every window on chr1 has none.
+	kwargs = dict(chroms=['chr1'], in_window=10, out_window=10, random_state=0)
+	regions = extract_matching_loci("tests/data/test.bed", "tests/data/test.fa",
+		max_n_perc=0, **kwargs)
+	regions0 = extract_matching_loci("tests/data/test.bed",
+		"tests/data/test.fa", **kwargs)
+
+	assert len(regions) == 3
+	pandas.testing.assert_frame_equal(regions, regions0)
+
+
+def test_extract_matching_loci_too_few(tmp_path):
+	# Ten 10 bp windows, of which loci cover all but the last two.
+	path = tmp_path / "few.fa"
+	path.write_text(">chr1\n" + "ACGTTGCATC" * 10 + "\n")
+	loci = pandas.DataFrame({'chrom': 'chr1', 'start': range(0, 70, 10),
+		'end': range(10, 80, 10)})
+
+	with pytest.warns(TangermemeWarning, match="Only 2 matching loci were "
+		"found for 7 loci") as record:
+		regions = extract_matching_loci(loci, str(path), in_window=10,
+			out_window=10, random_state=0)
+
+	assert tuple(regions['start']) == (80, 90)
+	assert record[0].filename == __file__
+
+
+@pytest.mark.filterwarnings("error::tangermeme.utils.TangermemeWarning")
+@pytest.mark.parametrize("gc_bin_width", [0.02, 0.03, 0.035, 0.06, 0.6, 1.0])
+def test_extract_matching_loci_gc_bin_width(tmp_path, gc_bin_width):
+	# The highest bin holds a GC content of 1 for any width.
+	path = tmp_path / "gc.fa"
+	path.write_text(">chr1\n" + "G" * 50 + "A" * 50 + "\n")
+	loci = pandas.DataFrame({'chrom': ['chr1'], 'start': [0], 'end': [10]})
+
+	regions = extract_matching_loci(loci, str(path), in_window=10,
+		out_window=10, gc_bin_width=gc_bin_width, random_state=0)
+	assert len(regions) == 1
+	if gc_bin_width < 0.6:
+		assert regions['start'].item() < 50
+
+
+def test_extract_matching_loci_paths_and_headers(tmp_path):
+	# Paths are taken as strings are, and the lines of a BED file that hold no
+	# locus are skipped.
+	kwargs = dict(chroms=['chr1'], in_window=10, out_window=10, random_state=0)
+	regions0 = extract_matching_loci("tests/data/test.bed",
+		"tests/data/test.fa", **kwargs)
+
+	bed = pathlib.Path("tests/data/test.bed")
+	path = tmp_path / "header.bed"
+	path.write_text('track name="x"\nbrowser position chr1:1-9\n# comment\n' +
+		bed.read_text())
+
+	for loci in bed, path, str(path):
+		pandas.testing.assert_frame_equal(regions0, extract_matching_loci(loci,
+			pathlib.Path("tests/data/test.fa"), **kwargs))
+
+
 ###
 
 
@@ -370,6 +465,29 @@ def test_extract_matching_loci_chroms_none():
 # and chr6 with a NaN and an infinite interval. Expected values are float64
 # sums of the bases written, skipping the bases without a value.
 ##
+
+
+@pytest.mark.parametrize("chunk", [1, 50, 10 ** 6])
+def test_extract_and_filter_chrom_signal_bitwise(tmp_path, monkeypatch, chunk):
+	# Each window's signal is the float64 sum of its middle out_window bases.
+	# The values span more than 2**29, so that sum depends on the order, and a
+	# window is kept at a threshold of exactly its sum and not just below it.
+	import figwig
+
+	monkeypatch.setattr("tangermeme.utils._CHUNK_POSITIONS", chunk)
+	rng = numpy.random.RandomState(3)
+	track = (rng.choice([-1, 1], size=280) * 10 ** rng.uniform(-12, 12,
+		size=280)).astype(numpy.float32)
+	path = str(tmp_path / "wide.bw")
+	figwig.write_bigwig(path, {'chr1': 280}, 'chr1', [0], track[None])
+
+	for i in range(7):
+		total = numpy.sum(track[i*40+5:i*40+35].astype(numpy.float64))
+		for threshold, kept in ((total, True), (numpy.nextafter(total,
+			-numpy.inf), False)):
+			regions = _extract_and_filter_chrom("tests/data/test.fa", "chr1",
+				40, 30, bigwig=path, signal_threshold=threshold)
+			assert (i in sum(regions.values(), [])) == kept
 
 
 @pytest.fixture(scope="module")

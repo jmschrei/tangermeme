@@ -237,13 +237,13 @@ def plot_logo(
 
 	start: int or None, optional
 			The start of the sequence to visualize. Must be non-negative and cannot
-			be longer than the length of `X_attr`. If None, visualize the full
-			sequence. Default is None.
+			be longer than the length of `X_attr`. If None, visualize from the
+			first position. Default is None.
 
 	end: int or None, optional
 			The end of the sequence to visualize. Must be non-negative and cannot be
 			longer than the length of `X_attr`. If `start` is provided, `end` must 
-			be larger. If None, visualize the full sequence. Default is None.
+			be larger. If None, visualize to the last position. Default is None.
 
 	ylim: tuple or None, optional
 			The lower and upper bounds of the plot, as `(lower, upper)`; a single
@@ -326,10 +326,10 @@ def plot_logo(
 			position_colors = color
 			color = default_color
 
-	if start is not None and end is not None:
-		X_attr = X_attr[:, start:end]
-		if position_colors is not None:
-			position_colors = position_colors[start:end]
+	start, end = start or 0, X_attr.shape[-1] if end is None else end
+	X_attr = X_attr[:, start:end]
+	if position_colors is not None:
+		position_colors = position_colors[start:end]
 
 	if ax is None:
 		ax = plt.gca()
@@ -405,8 +405,6 @@ def plot_logo(
 		cmap = annot_cmap
 
 	if annotations is not None:
-		start, end = start or 0, end or X_attr.shape[-1]
-
 		annotations_ = annotations[annotations['start'] > start]
 		annotations_ = annotations_[annotations_['end'] < end]
 		annotations_ = annotations_.sort_values(["start"], ascending=True)
@@ -676,13 +674,14 @@ def interactive_logo(
 
 	start: int or None, optional
 		The start of the sequence to visualize. Must be non-negative and
-		cannot be longer than the length of `X_attr`. If None, visualize the
-		full sequence. Default is None.
+		cannot be longer than the length of `X_attr`. If None, visualize from
+		the first position. Default is None.
 
 	end: int or None, optional
 		The end of the sequence to visualize. Must be non-negative and cannot
 		be longer than the length of `X_attr`. If `start` is provided, `end`
-		must be larger. If None, visualize the full sequence. Default is None.
+		must be larger. If None, visualize to the last position. Default is
+		None.
 
 	ylim: tuple or None, optional
 		The lower and upper bounds of the plot as `(low, high)`. The
@@ -858,7 +857,7 @@ def interactive_logo(
 
 def plot_categorical_scatter(
 	X: torch.Tensor,
-	colors: dict | None = None,
+	colors: list | None = None,
 	ax: matplotlib.axes.Axes | None = None,
 	**kwargs: Any,
 ) -> matplotlib.axes.Axes:
@@ -903,12 +902,12 @@ def plot_categorical_scatter(
 		ax = plt.gca()
 
 	if colors is None:
-		c = [[0, 0.5, 0], [0, 0, 1], [1, 0.65, 0], [1, 0, 0]]
+		colors = [[0, 0.5, 0], [0, 0, 1], [1, 0.65, 0], [1, 0, 0]]
 
 	pos = numpy.arange(X.shape[-1])
 	for i in range(X.shape[0]):
 		idxs = torch.abs(X).argmax(axis=0) == i
-		ax.scatter(pos[idxs], X.sum(axis=0)[idxs], c=[c[i]], **kwargs)
+		ax.scatter(pos[idxs], X.sum(axis=0)[idxs], c=[colors[i]], **kwargs)
 
 	return ax
 
@@ -1037,7 +1036,7 @@ def plot_pwm(
 	where each column (position) sums to 1 across the alphabet axis, and
 	plots the information-content weighted version of it. To visualize
 	the reverse complement, call this function a second time with
-	`pwm[::-1, ::-1]`.
+	`pwm[::-1, ::-1]`, or `torch.flip(pwm, dims=(0, 1))` for a tensor.
 
 	It draws on `ax`, or on `plt.gca()` if none is given, and returns the
 	axes.
@@ -1077,11 +1076,12 @@ def plot_pwm(
 	if ax is None:
 		ax = plt.gca()
 
-	bg = 0.25 * numpy.log(0.25) / numpy.log(2)
+	p = 1 / len(alphabet)
+	bg = p * numpy.log(p) / numpy.log(2)
 
 	ic = pwm * numpy.log(pwm + eps) / numpy.log(2) - bg
 	ic = numpy.sum(ic, axis=0, keepdims=True)
-	plot_logo(pwm * ic, ax=ax)
+	plot_logo(pwm * ic, ax=ax, alphabet=alphabet)
 
 	if name is not None:
 		ax.set_title(name)

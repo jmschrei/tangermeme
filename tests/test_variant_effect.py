@@ -24,6 +24,9 @@ from tangermeme.utils import characters
 from tangermeme.variant_effect import substitution_effect
 from tangermeme.variant_effect import deletion_effect
 from tangermeme.variant_effect import insertion_effect
+from tangermeme.variant_effect import align_alleles
+
+from tangermeme.io import extract_variants
 
 from tangermeme.deep_lift_shap import deep_lift_shap
 from ._packed import check_packed
@@ -466,6 +469,20 @@ def test_substitution_effect_rejects_duplicate_positions():
 		substitution_effect(model, X, substitutions)
 
 
+@pytest.mark.parametrize("row", [[0, -1, 0], [-1, 19, 0]])
+def test_substitution_effect_rejects_negative_duplicates(row):
+	# A negative index can name the same (example, position) as another row.
+	model = SumModel()
+	X = random_one_hot((1, 4, 20), random_state=0)
+
+	with pytest.raises(ValueError, match="duplicate"):
+		substitution_effect(model, X, torch.tensor([[0, 19, 2], row]))
+
+	y = substitution_effect(model, X, torch.tensor([row]))
+	assert torch.equal(y.y_after, substitution_effect(model, X,
+		torch.tensor([[0, 19, 0]])).y_after)
+
+
 def test_substitution_effect_allows_repeated_position_across_examples():
 	model = SumModel()
 	X = random_one_hot((2, 4, 20), random_state=0)
@@ -557,3 +574,141 @@ def test_variant_effect_packed_raises_batch_axes(name):
 
 	with pytest.raises(ValueError, match="must have shape"):
 		calls[name]()
+
+
+##
+
+
+class LocalProfile(torch.nn.Module):
+	"""One output per position, which depends on the 11 bases around it."""
+
+	def __init__(self):
+		super().__init__()
+		torch.manual_seed(0)
+		self.conv = torch.nn.Conv1d(4, 2, 11, padding=5)
+
+	def forward(self, X):
+		return torch.exp(self.conv(X))
+
+
+@pytest.fixture
+def genome():
+	return random_one_hot((1, 4, 1000), random_state=0)[0]
+
+
+@pytest.fixture
+def variants(genome):
+	"""A substitution, a deletion, an insertion, and two replacements."""
+
+	seq = characters(genome)
+	return pandas.DataFrame([
+		("chr1", 501, seq[500], "ACGT"[("ACGT".index(seq[500]) + 1) % 4]),
+		("chr1", 501, seq[500:504], seq[500]),
+		("chr1", 501, seq[500], seq[500] + "GGA"),
+		("chr1", 501, seq[500:505], "CA"),
+		("chr1", 501, seq[500:502], "TTGCA")],
+		columns=['CHROM', 'POS', 'REF', 'ALT'])
+
+
+def test_extract_variants_matches_effect_functions(genome, variants):
+	_, X_alt, variants = extract_variants(variants, {'chr1': genome},
+		in_window=200)
+	def return_X(model, X, args=None):
+		return X
+
+	X = genome[None, :, 400:600]
+	i = "ACGT".index
+
+	X_sub = substitution_effect(None, X, torch.tensor([[0, 100,
+		i(variants.ALT[0])]]), func=return_X).y_after
+	X_del = deletion_effect(None, genome[None, :, 400:603], torch.tensor([
+		[0, 101], [0, 102], [0, 103]]), func=return_X).y_after
+	X_ins = insertion_effect(None, X, torch.tensor([[0, 101, i(char)] for char
+		in "AGG"]), func=return_X).y_after
+
+	assert torch.equal(X_alt[:3], torch.cat([X_sub, X_del, X_ins]))
+
+
+@pytest.mark.parametrize("trim", [0, 30])
+def test_align_alleles_removes_shift(genome, variants, trim):
+	X_ref, X_alt, variants = extract_variants(variants, {'chr1': genome},
+		in_window=200)
+	X_ref, X_alt = X_ref.float(), X_alt.float()
+	end = 200 - trim
+	y_ref = predict(LocalProfile(), X_ref, device='cpu')[..., trim:end]
+	y_alt = predict(LocalProfile(), X_alt, device='cpu')[..., trim:end]
+	y_aligned = align_alleles(y_alt, variants)
+	assert y_aligned.shape == y_alt.shape and y_aligned.dtype == y_alt.dtype
+
+	# From 5 bases after the longest allele to 5 before the end of the shortest
+	# window, no output sees the variant or the edge.
+	start = 100 - trim
+	far = slice(start + 10, end - trim - 8)
+	assert (y_alt - y_ref)[1:, :, far].abs().mean(dim=(1, 2)).min() > 0.1
+	assert_array_almost_equal(y_aligned[..., far], y_ref[..., far], 5)
+	assert_array_almost_equal(y_aligned[..., :start-5], y_ref[..., :start-5], 5)
+	assert (y_aligned - y_ref)[..., start-5:start+1].abs().amax(dim=(1, 2)
+		).min() > 0.01
+
+
+def test_align_alleles_values():
+	y = torch.arange(10.).repeat(5, 1)
+	variants = pandas.DataFrame({'REF': ["A", "ACG", "A", "ACGT", "AC"],
+		'ALT': ["C", "A", "ACG", "CC", "TTTT"]}, index=[3, 3, 0, 8, 1])
+	n = float('nan')
+
+	numpy.testing.assert_array_equal(align_alleles(y, variants), [
+		[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+		[0, 1, 2, 3, 4, 5, n, n, 6, 7],
+		[0, 1, 2, 3, 4, 5, 8, 9, n, n],
+		[0, 1, 2, 3, 4, 5, 6, n, n, 7],
+		[0, 1, 2, 3, 4, 5, 6, 9, n, n]])
+	numpy.testing.assert_array_equal(y, torch.arange(10.).repeat(5, 1))
+
+	# The first base of REF may lie outside of the output.
+	numpy.testing.assert_array_equal(align_alleles(y, variants, start=-1), [
+		[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+		[n, n, 0, 1, 2, 3, 4, 5, 6, 7],
+		[2, 3, 4, 5, 6, 7, 8, 9, n, n],
+		[0, n, n, 1, 2, 3, 4, 5, 6, 7],
+		[0, 3, 4, 5, 6, 7, 8, 9, n, n]])
+	numpy.testing.assert_array_equal(align_alleles(y, variants, start=-3)[1],
+		[n, n, 0, 1, 2, 3, 4, 5, 6, 7])
+	numpy.testing.assert_array_equal(align_alleles(y, variants, start=10), y)
+
+
+def test_align_alleles_shapes_and_gradient(variants, device):
+	y = torch.randn(5, 3, 2, 50, device=device, requires_grad=True)
+	y_aligned = align_alleles(y, variants)
+	assert y_aligned.device == y.device and y_aligned.shape == y.shape
+
+	for i in range(3):
+		for j in range(2):
+			numpy.testing.assert_array_equal(y_aligned[:, i, j].numpy(
+				force=True), align_alleles(y[:, i, j], variants).numpy(
+				force=True))
+
+	torch.nansum(y_aligned).backward()
+	assert (y.grad[0] == 1).all() and (y.grad[2] == 0).any()
+
+
+def test_align_alleles_raises(variants):
+	with pytest.raises(ValueError, match="got 4 and 5"):
+		align_alleles(torch.randn(4, 50), variants)
+	with pytest.raises(ValueError, match="floating point"):
+		align_alleles(torch.zeros(5, 50, dtype=torch.int32), variants)
+
+
+def test_extract_variants_deep_lift_shap(genome, variants):
+	X_ref, X_alt, variants = extract_variants(variants, {'chr1': genome},
+		in_window=100)
+	model = FlattenDense(seq_len=100)
+	for X in X_ref, X_alt:
+		X_attr = deep_lift_shap(model, X, n_shuffles=3, random_state=0,
+			device='cpu')
+		assert X_attr.shape == (5, 4, 100)
+		assert ((X_attr != 0).sum(dim=1) <= 1).all()
+
+	X_attr = align_alleles(X_attr, variants)
+	assert X_attr[1, :, 51:54].isnan().all()
+	assert not X_attr[1, :, 54:].isnan().any()
