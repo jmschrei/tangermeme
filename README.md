@@ -4,15 +4,6 @@
 
 [[paper](https://doi.org/10.1038/s41592-026-03254-z)][[preprint](https://www.biorxiv.org/content/10.1101/2025.08.08.669296v2)][[docs](https://tangermeme.readthedocs.io/en/latest/index.html)][[tutorials](https://github.com/jmschrei/tangermeme/tree/main/docs/tutorials)][[vignettes](https://github.com/jmschrei/tangermeme/tree/main/docs/vignettes)][[release notes](https://tangermeme.readthedocs.io/en/latest/whats_new.html)]
 
-<a href="https://claude.ai/artifact/Mq1LZZJEUn8t3W35vFu7fv">
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jmschrei/tangermeme/main/docs/_static/codemap-dark.png">
-<img src="https://raw.githubusercontent.com/jmschrei/tangermeme/main/docs/_static/codemap-light.png" alt="The tangermeme workflow map: modules arranged in six stages from loading data to design, with the links of the marginalize module drawn" width="100%">
-</picture>
-</a>
-
-The main functions in tangermeme, arranged by where they sit in an analysis. Click the map to open the [interactive version](https://claude.ai/artifact/Mq1LZZJEUn8t3W35vFu7fv), where selecting a module draws its calls, data flow and `func=` links and lists its functions with links to the API reference and tutorials.
-
 > [!NOTE]
 > tangermeme is described in [Nature Methods](https://doi.org/10.1038/s41592-026-03254-z). If you use tangermeme in your work, please consider citing the paper (BibTeX [below](#citation)). Citations allow me to continue developing software like this for the community.
 

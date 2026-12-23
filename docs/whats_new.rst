@@ -172,6 +172,8 @@ Dependencies
 Documentation
 -------------
 
+	- The README no longer opens with the workflow map.
+
 	- The README's ``saliency`` and ``dependency_map`` examples run on the model that its walkthrough defines. They asked for target 267 of a model with two outputs.
 
 	- Tutorials A3 to A5, B1 to B3, B5, B6 and C2 load their models with ``weights_only=False``, which torch 2.6 and later need. A4, B1, B2 and B3 are run again, and their text describes the seqlets the current functions call.
