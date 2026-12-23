@@ -204,6 +204,17 @@ def _check_one_batch_axis(X, name="X"):
 			tuple(X.shape), (-1, len(X.alphabet), -1)))
 
 
+def _check_alphabet(X, alphabet, name="alphabet"):
+	"""Raise when `X` is a PackedSequence whose alphabet is not `alphabet`, the
+	one that the characters put into it are encoded with. T and U are the same
+	base."""
+
+	if isinstance(X, PackedSequence) and ["T" if char == "U" else char for char
+		in X.alphabet] != ["T" if char == "U" else char for char in alphabet]:
+		raise ValueError("X is a PackedSequence with alphabet {} but {} is "
+			"{}.".format(X.alphabet, name, tuple(alphabet)))
+
+
 def _check_packable(return_packed, n_chars, name):
 	"""Raise when `return_packed` asks to pack `name`, whose alphabet has
 	`n_chars` characters rather than the four a PackedSequence holds."""
