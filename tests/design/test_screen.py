@@ -2,6 +2,7 @@
 # Contact: Jacob Schreiber <jmschreiber91@gmail.com>
 
 import numpy
+import warnings
 import torch
 import pytest
 
@@ -282,3 +283,21 @@ def test_screen_packed(device):
 
 	assert isinstance(X_hat_packed, PackedSequence)
 	assert torch.equal(X_hat_packed.to_one_hot(), X_hat)
+
+
+def test_screen_one_target_does_not_warn():
+	"""One target for the whole batch is compared with every prediction
+	without torch's warning that the two shapes differ, and gives the same
+	sequences as the target repeated for each of them."""
+
+	torch.manual_seed(0)
+	model = SmallDeepSEA()
+	y = torch.ones(1, 1)
+	kwargs = dict(max_iter=2, batch_size=8, n_best=3, random_state=0,
+		device='cpu')
+
+	with warnings.catch_warnings():
+		warnings.simplefilter("error")
+		X_hat = screen(model, (4, 100), y, **kwargs)
+
+	assert torch.equal(X_hat, screen(model, (4, 100), y.repeat(8, 1), **kwargs))

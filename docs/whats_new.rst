@@ -110,6 +110,8 @@ design
 
 	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
 
+	- ``screen`` no longer sets off torch's warning that the target and prediction have different shapes when ``y`` has one row for the whole batch. The sequences returned are the same.
+
 seqlet
 ------
 
@@ -127,6 +129,8 @@ seqlet
 
 	- ``tfmodisco_seqlets`` is 13 times faster on 100 sequences of 2,114 bp and 7 times faster on 1,000, at one CPU thread. The seqlets are the same.
 
+	- ``tfmodisco_seqlets`` raises a ``ValueError`` when the sequences are shorter than ``window_size``, where it raised a ``RuntimeError`` from torch.
+
 annotate
 --------
 
@@ -137,6 +141,8 @@ annotate
 	- The ``annotate_seqlets`` docstring says that no threshold is applied. It said that an index of -1 is returned for a seqlet without a significant match, which has not been the case: the closest motif is returned for every seqlet, with its p-value.
 
 	- ``count_annotations`` raises a ``ValueError`` when a count does not fit in ``dtype``. Under the default, ``torch.uint8``, 300 annotations were returned as 44, which happens most easily with ``dim``. Counts that fit are unchanged. It also takes ``X`` on a CUDA device, and an ``X`` with no rows when ``shape`` is given, both of which raised a ``RuntimeError``.
+
+	- ``pairwise_annotations`` with no annotations returns zeros when ``shape`` is given, as ``count_annotations`` does, and otherwise raises a ``ValueError`` that says so. It raised a ``RuntimeError`` from torch.
 
 ersatz
 ------

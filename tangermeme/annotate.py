@@ -359,7 +359,15 @@ def pairwise_annotations(
 
 		X = torch.vstack(x_).T
 
-	_validate_input(X, 'X', shape=(-1, 2), min_value=0)
+	_validate_input(X, 'X', shape=(-1, 2))
+	if len(X) == 0:
+		if shape is None:
+			raise ValueError("pairwise_annotations requires at least one "
+				"annotation when `shape` is not given.")
+
+		return torch.zeros(shape, shape, dtype=dtype)
+
+	_validate_input(X, 'X', min_value=0)
 
 	X[0, 0].__index__()
 	X = X.to(dtype=torch.int64)

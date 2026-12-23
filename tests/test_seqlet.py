@@ -1857,3 +1857,13 @@ def test_tfmodisco_seqlets_attr_dtypes(dtype):
 	assert len(expected) > 0
 	pandas.testing.assert_frame_equal(tfmodisco_seqlets(X_attr.type(dtype)),
 		expected)
+
+
+def test_tfmodisco_seqlets_shorter_than_window():
+	"""Sequences shorter than the window raise an error naming both."""
+
+	X = torch.randn(2, 20, generator=torch.Generator().manual_seed(0))
+	with pytest.raises(ValueError, match="window_size"):
+		tfmodisco_seqlets(X, window_size=21)
+
+	tfmodisco_seqlets(X, window_size=20, flank=0)
