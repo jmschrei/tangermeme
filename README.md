@@ -219,7 +219,7 @@ print(X_peaks.shape, y_peaks.shape)
 # torch.Size([4872, 4, 2114]) torch.Size([4872, 1, 1000])
 ```
 
-`read_meme` reads a MEME-format motif file, `read_vcf` reads a VCF of variants, and `one_hot_to_fasta` writes one-hot encoded sequences back out as a FASTA file.
+`read_meme` reads a MEME-format motif file, `read_vcf` reads a VCF of variants, `extract_variants` extracts the sequence around each variant with each of its alleles (see [Variant Effect](#variant-effect)), and `one_hot_to_fasta` writes one-hot encoded sequences back out as a FASTA file.
 
 #### Prediction
 
@@ -412,6 +412,18 @@ insertions = torch.tensor([[0, 1000, 2]])   # (example index, position, characte
 
 y, y_var = deletion_effect(model, X, deletions)
 y, y_var = insertion_effect(model, X, insertions)
+```
+
+To score the variants in a VCF, `extract_variants` returns the window around each one with the reference allele and with the alternate allele, for substitutions, insertions and deletions alike. An insertion or deletion moves the sequence to its right, so `align_alleles` puts per-position outputs, such as profiles, back on the positions of the reference before they are compared.
+
+```python
+from tangermeme.io import extract_variants
+from tangermeme.variant_effect import align_alleles
+
+X_ref, X_alt, variants = extract_variants("variants.vcf.gz", "hg38.fa", in_window=2114)
+
+y_ref = predict(profile_model, X_ref)                             # one output per position
+y_alt = align_alleles(predict(profile_model, X_alt), variants)    # NaN at deleted positions
 ```
 
 #### Design
