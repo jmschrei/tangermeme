@@ -60,6 +60,16 @@ design
 	- ``screen`` with ``y=None`` returns the sequences with the largest model output. It measured each output's distance from 9,999,999 in float32, where outputs less than about 0.5 apart have the same loss, so on a model with outputs between 0 and 0.3 it kept a sequence near the first drawn. The designs it returns change. ``loss`` and ``tol`` are not used without a ``y``, so ``max_iter`` is what ends the screen.
 	- ``screen`` keeps the first sequences drawn when losses tie, where it raised a ``RuntimeError``; returns every sequence drawn when ``max_iter`` ends it before ``n_best`` were, and waits for ``n_best`` before stopping on ``tol``, where both raised an ``IndexError``; takes a ``numpy.random.RandomState`` for more than one iteration, where it raised a ``TypeError``; and takes models whose output has more than two axes, where it raised a ``ValueError``.
 
+design
+------
+
+	- An ``N`` in a motif keeps the base already at its position in ``greedy_substitution``, ``beam_substitution`` and ``greedy_marginalize``, as in ``ersatz.substitute``. The first two scored each placement with the ``N`` positions blanked out and then applied the motif with the original bases kept, so the placement chosen was often not the best one; ``greedy_marginalize`` erased the bases of earlier motifs under an ``N`` from the construct it returned. Designs from motifs that contain an ``N`` change.
+	- ``greedy_marginalize`` encodes the motifs it has already chosen with ``alphabet``. From the second round on it encoded them as ACGT, so any other alphabet built on the wrong bases.
+	- ``greedy_marginalize`` does not try positions where a motif would run past either end of the sequence, which raised a ``ValueError``.
+	- ``greedy_substitution`` and ``beam_substitution`` take ``args``, tensors with a first dimension of 1 that are used for every candidate, where any ``args`` raised a ``ValueError``.
+	- ``greedy_substitution`` and ``beam_substitution`` skip a motif that ``input_mask`` leaves no start for, where they raised a ``ValueError``.
+	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
+
 
 Version 1.7.0
 =============

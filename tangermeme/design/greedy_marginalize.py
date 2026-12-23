@@ -65,9 +65,11 @@ def greedy_marginalize(
 	Parameters
 	----------
 	model: torch.nn.Module
-		A PyTorch model to use for making predictions. These models can take in
-		any number of inputs and make any number of outputs. The additional
-		inputs must be specified in the `args` parameter.
+		A PyTorch model to use for making predictions. The model must return a
+		single tensor of shape (-1, n, ...), where n is the number of outputs;
+		wrap a model that returns several tensors. It can take in any number of
+		inputs, and the additional ones must be specified in the `args`
+		parameter.
 
 	X: torch.tensor, shape=(1, len(alphabet), length), or PackedSequence
 		A one-hot encoded sequence to use as the base for design. This must be
@@ -76,17 +78,18 @@ def greedy_marginalize(
 		substituted into it and predictions are made, and the designed
 		sequence is returned packed.
 
-	y: torch.Tensor or list of torch.Tensors
-		A tensor or list of Tensors providing the desired output from the model.
-		The type and shape must be compatible with the provided loss function
-		and comparable to the output from `model`. Each tensor should have a
-		shape of (1, n) where n is the number of outputs from the model. The 
+	y: torch.Tensor or list
+		A tensor, or a list of numbers, providing the desired output from the
+		model. The type and shape must be compatible with the provided loss
+		function and comparable to the output from `model`, i.e., a shape of
+		(1, n) where n is the number of outputs from the model. The
 		first dimension is 1 to make broadcasting work correctly.
 
 	motifs: list of strings
 		A list of strings where each string is a motif that can be inserted into
 		the sequence. These strings will be one-hot encoded according to the
-		provided alphabet.
+		provided alphabet, and an N keeps the base already at its position, as
+		in `ersatz.substitute`.
 
 	loss: function, optional
 		This function must take in `y` and `y_hat` where `y` is the desired
@@ -102,7 +105,8 @@ def greedy_marginalize(
 		The maximum spacing on either side of the existing construct at which a
 		new motif can be implanted. Each iteration considers positions in a
 		window extending `max_spacing` nucleotides past the current left and
-		right flanks of the construct. Default is 12.
+		right flanks of the construct, or to the end of the sequence where that
+		is nearer. Default is 12.
 
 	output_mask: torch.Tensor or None, optional
 		A mask on the outputs from the model to consider. True means to include
@@ -198,14 +202,16 @@ def greedy_marginalize(
 
 		X_ = X if packed else torch.clone(X) 
 		for motif, pos in zip(chosen_motifs, chosen_pos):
-			X_ = substitute(X_, motif, start=pos)
+			X_ = substitute(X_, motif, start=pos, alphabet=alphabet)
 
 		for idx, motif_ohe in enumerate(tqdm(motifs_ohe, disable=not verbose)):
+			last = X.shape[-1] - motif_ohe.shape[-1]
 			if iteration == 0:
-				lflank, rflank = left_flank - 1, right_flank
+				lflank = min(left_flank - 1, last)
+				rflank = lflank + 1
 			else:
-				lflank = left_flank - max_spacing - motif_ohe.shape[-1]
-				rflank = right_flank + max_spacing + 1
+				lflank = max(left_flank - max_spacing - motif_ohe.shape[-1], 0)
+				rflank = min(right_flank + max_spacing, last) + 1
 
 			for pos in range(lflank, rflank):
 				Xm_ = substitute(X_, motif_ohe, start=pos)
@@ -248,7 +254,9 @@ def greedy_marginalize(
 
 	Xn = ['N' for _ in range(X.shape[-1])]
 	for motif, pos in zip(chosen_motifs, chosen_pos):
-		Xn[pos:pos+len(motif)] = list(motif)
+		for i, char in enumerate(motif):
+			if char != 'N':
+				Xn[pos+i] = char
 	Xn = ''.join(Xn).strip("N")
 	X = one_hot_encode(Xn, alphabet=alphabet)
 	return PackedSequence.from_one_hot(X, alphabet) if packed else X

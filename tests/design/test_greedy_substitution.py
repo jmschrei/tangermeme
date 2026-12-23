@@ -6,11 +6,13 @@ import pytest
 
 from tangermeme.utils import random_one_hot
 from tangermeme.utils import PackedSequence
+from tangermeme.ersatz import substitute
 from tangermeme.predict import predict
 from tangermeme.design import greedy_substitution
 from tangermeme.io import read_meme
 from tangermeme.utils import characters
 from ..toy_models import SumModel
+from ..toy_models import FlattenDense
 from ..toy_models import SmallDeepSEA
 from .._threads import torch_threads_after
 from numpy.testing import assert_raises
@@ -262,3 +264,62 @@ def test_greedy_substitution_keeps_torch_threads():
 		"torch.nn.Linear(400, 1))\n"
 		"greedy_substitution(model, X, [[5.0]], ['ACGTAC', 'GGGG'], "
 		"max_iter=1, device='cpu')\n") == 1
+
+
+def test_greedy_substitution_N_keeps_original(X, device):
+	# An N in a motif keeps the base already there when a placement is scored,
+	# so the best of the placements that `substitute` makes is the one chosen.
+	torch.manual_seed(0)
+	model = FlattenDense(n_outputs=1)
+	motif = 'ANNNNNNC'
+
+	X_hat = greedy_substitution(model, X, motifs=[motif], reverse_complement=False,
+		device=device, max_iter=1)
+
+	X_all = torch.cat([substitute(X, motif, start=i) for i in range(93)])
+	y_all = predict(model, X_all, device=device)
+	assert torch.equal(X_hat[0], X_all[y_all[:, 0].argmax()])
+
+
+def test_greedy_substitution_args(X, motifs, device):
+	# `args` holds one row, for the one sequence in X, that every candidate
+	# is predicted with.
+	class Scaled(torch.nn.Module):
+		def __init__(self, model):
+			super().__init__()
+			self.model = model
+
+		def forward(self, X):
+			return self.model(X, alpha=0.5, beta=-2)
+
+	torch.manual_seed(0)
+	model = FlattenDense()
+	args = (torch.tensor([[0.5]]), torch.tensor([[-2.0]]))
+
+	X_hat = greedy_substitution(model, X, [[1, 2, 3]], motifs, args=args,
+		device=device, max_iter=2)
+	X_hat_scaled = greedy_substitution(Scaled(model), X, [[1, 2, 3]], motifs,
+		device=device, max_iter=2)
+
+	assert torch.equal(X_hat, X_hat_scaled)
+	assert not torch.equal(X_hat, X)
+
+
+def test_greedy_substitution_input_mask_no_start(X, device):
+	# The mask allows no start for the longer motif, which is skipped.
+	torch.manual_seed(0)
+	model = FlattenDense(n_outputs=1)
+	y = [[10]]
+	input_mask = torch.zeros(100, dtype=bool)
+	input_mask[-5:] = True
+
+	X_hat = greedy_substitution(model, X, y, ['A', 'C', 'ACGTACGT'], device=device,
+		input_mask=input_mask, max_iter=1)
+	X_hat_short = greedy_substitution(model, X, y, ['A', 'C'], device=device,
+		input_mask=input_mask, max_iter=1)
+	assert torch.equal(X_hat, X_hat_short)
+	assert not torch.equal(X_hat, X)
+
+	X_hat = greedy_substitution(model, X, y, ['ACGTACGT'], device=device,
+		input_mask=input_mask, max_iter=1)
+	assert torch.equal(X_hat, X)
