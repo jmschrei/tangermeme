@@ -228,6 +228,7 @@ def pisa(
 		_probe_args = None if args is None else tuple(a[:1] for a in args)
 		n_outputs = _squeeze_output(predict(model, X[:1], args=_probe_args,
 			device=device), "pisa").shape[1]
+		batch_size = min(batch_size, n_outputs)
 
 		# Loop over each of the examples
 		for i in trange(len(X), disable=not verbose):
@@ -297,7 +298,9 @@ def pisa(
 						cols = torch.arange(k, k+b).repeat(2)
 						y_hat = y[rows, cols].sum()
 
-						multipliers_ = torch.autograd.grad(y_hat, x, retain_graph=True)[0]
+						# The last backward pass frees the graph.
+						multipliers_ = torch.autograd.grad(y_hat, x,
+							retain_graph=k + batch_size < n_outputs)[0]
 
 						# Check that the prediction-difference-from-reference is equal to
 						# the sum of the attributions                    
@@ -322,9 +325,6 @@ def pisa(
 							)[0].cpu().detach()    
 
 						_multipliers.append(multipliers_[:b])                  
-
-					# Discard the accumulated graph
-					torch.autograd.grad(y[:1, :1].sum(), x, retain_graph=False)[0]
 
 				# Keep the multipliers across each output
 				multipliers.append(torch.cat(_multipliers, dim=0))

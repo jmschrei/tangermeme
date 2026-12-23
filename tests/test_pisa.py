@@ -1303,3 +1303,27 @@ def test_pisa_relative_convergence_warning(X, references, device):
 	with warnings.catch_warnings():
 		warnings.simplefilter("error", category=RuntimeWarning)
 		pisa(model, X, references=references, device=device)
+
+
+@pytest.mark.parametrize("n_outputs, batch_size", [(1, 32), (5, 32), (5, 5),
+	(5, 2)])
+def test_pisa_passes(X, references, device, n_outputs, batch_size):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, n_outputs))
+	expected = pisa(model, X[:1], references=references[:1], batch_size=1,
+		device=device)
+
+	rows, backwards = [], []
+	model[0].register_forward_hook(lambda m, x, y: rows.append(len(y))
+		if y.requires_grad else None)
+	model[0].register_full_backward_hook(lambda *args: backwards.append(1))
+	X_attr = pisa(model, X[:1], references=references[:1],
+		batch_size=batch_size, device=device)
+
+	# One forward pass per reference, with an example-reference pair for each
+	# output that a backward pass explains, and no backward pass beyond those.
+	n_batches = -(-n_outputs // batch_size)
+	assert rows == [2 * min(batch_size, n_outputs)] * 5
+	assert len(backwards) == 5 * n_batches
+	assert_array_almost_equal(X_attr, expected, 4)
