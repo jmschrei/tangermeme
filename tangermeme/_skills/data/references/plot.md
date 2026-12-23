@@ -7,6 +7,8 @@ plot_logo(X_attr[i], ax=ax, start=900, end=1200, annotations=None, score_key='sc
 
 - One example, `(len(alphabet), length)`; positives stack up, negatives
   down. Probability PWMs go to `plot_pwm` (information content).
+- `start` and `end` cut the logo together or alone; the x-axis then counts
+  from 0 at `start`.
 - Without `ax=` it draws on `plt.gca()`; pass `ax=` in a loop.
 - `ylim=(lo, hi)` sets the axis, with or without annotations; a single
   number `y` means `(-y, y)`. On 1.5.0 and earlier it was read only with

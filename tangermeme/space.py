@@ -10,6 +10,7 @@ import numpy
 import torch
 
 from .utils import _for_func
+from .utils import _hold_model
 from .utils import _validate_input
 from .utils import PackedSequence
 from .utils import _cast_as_tensor
@@ -17,6 +18,7 @@ from .utils import one_hot_encode
 
 from .ersatz import multisubstitute
 from .predict import predict
+from .results import _map_outputs
 
 from tqdm import tqdm
 
@@ -148,24 +150,22 @@ def space(
 
 	additional_func_kwargs = dict(additional_func_kwargs or {})
 
-	y_before = func(model, _for_func(X, func), **kwargs,
-		**additional_func_kwargs)
-	y_afters = []
-
-	for _spacing in tqdm(spacing, disable=not verbose):
-		_spacing = [s.item() for s in _spacing]
-		
-		X_perturb = multisubstitute(X, motifs, _spacing, start=start, 
-			alphabet=alphabet)
-
-		y_after = func(model, _for_func(X_perturb, func), **kwargs,
+	with _hold_model(model, func, kwargs, additional_func_kwargs):
+		y_before = func(model, _for_func(X, func), **kwargs,
 			**additional_func_kwargs)
-		y_afters.append(y_after)
+		y_afters = []
 
-	if isinstance(y_afters[0], torch.Tensor):
-		y_afters = torch.stack(y_afters).transpose(0, 1)
-	else:
-		y_afters = [torch.stack(y_).transpose(0, 1) for y_ in list(zip(
-			*y_afters))]
+		for _spacing in tqdm(spacing, disable=not verbose):
+			_spacing = [s.item() for s in _spacing]
+			
+			X_perturb = multisubstitute(X, motifs, _spacing, start=start, 
+				alphabet=alphabet)
+
+			y_after = func(model, _for_func(X_perturb, func), **kwargs,
+				**additional_func_kwargs)
+			y_afters.append(y_after)
+
+	y_afters = _map_outputs(lambda *y: torch.stack(y).transpose(0, 1),
+		*y_afters)
 
 	return SpaceResult(y_before=y_before, y_afters=y_afters)

@@ -2,7 +2,9 @@
 
 Both callers take per-position projected attribution sums, `(n, length)`:
 `X_attr.sum(dim=1)` of the default `deep_lift_shap` output. A `(n, 4, length)`
-or hypothetical tensor fails inside numba with a `TypingError`.
+or hypothetical tensor fails inside numba with a `TypingError`. Tensors on a
+GPU, with a gradient or in half precision are taken as they are;
+`recursive_seqlets` raises a `ValueError` on a NaN or infinite attribution.
 
 ## recursive_seqlets
 

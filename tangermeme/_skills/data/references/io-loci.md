@@ -79,13 +79,15 @@ extract_matching_loci(loci, fasta, in_window=2114, out_window=1000, max_n_perc=0
 ```
 
 `bigwig` plus `signal_beta` keeps only regions whose summed signal is below
-that quantile of the loci's. 50 loci on chr22 took 0.4 s. Feed the frame to
+that quantile of the loci's. With too few background regions it returns fewer
+than it was given and gives a `TangermemeWarning`. 50 loci on chr22 took 0.4 s. Feed the frame to
 `extract_loci` for marginalization backgrounds (`references/motif-effects.md`).
 
 ## read_meme, read_vcf
 
 `read_meme(path)` returns `{name: PWM (4, length)}`. `read_vcf(path)`
 returns the nine VCF columns as strings with `POS` as int, comments
-stripped, nothing split or classified; the variant recipe is in
+stripped, nothing split or classified; `FORMAT` is NaN when the file has no
+genotypes, and `.vcf.gz` and `.vcf.bgz` are read. The variant recipe is in
 `references/variant-effect.md`. FIMO and TOMTOM scanning live in `memelite`,
 not here.

@@ -9,9 +9,10 @@ motif_idxs, pvals = annotate_seqlets(X, seqlets, "motifs.meme", n_nearest=1, n_j
 # (n_seqlets, n_nearest) int32 indices into the MEME file order, and float64 TOMTOM p-values
 ```
 
-- Indices, not names; `-1` means no match under the threshold, and the
-  default threshold is permissive, so a label is the closest motif, not a
-  confident hit. `names = list(read_meme(path))` gives the same order, keys
+- Indices, not names. No threshold is applied: every seqlet gets its closest
+  motif, so a label is not a confident hit until you filter on `pvals`. No
+  seqlets give `(0, n_nearest)` tensors; a span outside `X` and an
+  `n_nearest` above the number of motifs raise `ValueError`. `names = list(read_meme(path))` gives the same order, keys
   like `'MA2538.1 CGGBP1'`; index with `.long()` or `.numpy()`, not int32
   tensors into a list. `motifs` may also be a `{name: PWM}` dict.
 - TOMTOM handles overhangs, so this is for short spans; scanning whole
@@ -29,9 +30,10 @@ sp = pairwise_annotations_spacing(df4, max_distance=100, dtype=torch.int32)     
 ```
 
 - `count_annotations` and `pairwise_annotations_spacing` default to
-  `uint8`, which wraps at 256 (300 counts read as 44) and makes
-  `argsort(-counts)` put zeros first. Pass `dtype=torch.int32`. `shape=`
-  pins the output size across runs; `dim=0`/`dim=1` reduce without the
+  `uint8`. A count above 255 raises `ValueError` in `count_annotations` (with
+  `dim=`, the count is the sum) and wraps in `pairwise_annotations_spacing`
+  (300 reads as 44); `argsort(-counts)` puts zeros first in both. Pass `dtype=torch.int32`. `shape=`
+  pins the output size across runs and allows zero rows; `dim=0`/`dim=1` reduce without the
   full matrix.
 - `pairwise_annotations` with `symmetric=True` counts each pair in both
   orders. `symmetric=False` orders rows by the motif that came first only

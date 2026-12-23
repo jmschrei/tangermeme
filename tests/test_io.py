@@ -31,9 +31,12 @@ from tangermeme.io import _read_fasta_windows_mmap
 from tangermeme.io import read_meme
 from tangermeme.io import extract_loci
 from tangermeme.io import read_vcf
+from tangermeme.io import extract_variants
 from tangermeme.io import one_hot_to_fasta
 
+from tangermeme.utils import characters
 from tangermeme.utils import one_hot_encode
+from tangermeme.utils import random_one_hot
 from tangermeme.utils import TangermemeWarning
 
 from .bigwig_writer import write_raw_bigwig
@@ -2594,6 +2597,67 @@ def test_read_vcf_gzip(tmp_path):
 		read_vcf("tests/data/test.vcf"))
 
 
+VCF_HEADER = "##fileformat=VCFv4.3\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
+
+
+def test_read_vcf_bgz(tmp_path):
+	# bgzip writes a file as several gzip members.
+	data = pathlib.Path("tests/data/test.vcf").read_bytes()
+	path = tmp_path / "test.vcf.bgz"
+	path.write_bytes(gzip.compress(data[:900]) + gzip.compress(data[900:]))
+
+	for name in path, str(path):
+		pandas.testing.assert_frame_equal(read_vcf(name),
+			read_vcf("tests/data/test.vcf"))
+
+
+def test_read_vcf_hash_in_field(tmp_path):
+	# Only a line that starts with # is a comment, also between variants.
+	path = tmp_path / "test.vcf"
+	path.write_text(VCF_HEADER + "\tFORMAT\ts1\n"
+		"chr1\t10\trs#1\tA\tC\t.\tPASS\tAC=1\tGT\t0/1\n"
+		"## a comment\n"
+		"#chr1\t11\t.\tA\tC\t.\tPASS\tAC=1\tGT\t0/1\n"
+		"chr1\t12\t.\tG\tT\t.\tPASS\tDB=x#2;AC=3\tGT\t0/1\n")
+
+	vcf = read_vcf(str(path))
+	assert vcf.values.tolist() == [
+		["chr1", 10, "rs#1", "A", "C", ".", "PASS", "AC=1", "GT"],
+		["chr1", 12, ".", "G", "T", ".", "PASS", "DB=x#2;AC=3", "GT"]]
+	assert vcf.index.tolist() == [0, 1]
+	assert vcf['POS'].dtype == numpy.int64
+
+
+@pytest.mark.parametrize("n_variants", [0, 2])
+def test_read_vcf_no_format(tmp_path, n_variants):
+	# A VCF without genotypes has eight columns, and FORMAT is NaN.
+	path = tmp_path / "test.vcf"
+	path.write_text(VCF_HEADER + "\n" + "".join(
+		"chr1\t{}\t.\tA\tC\t.\tPASS\tDB=x#2\n".format(i) for i in
+		range(n_variants)))
+
+	vcf = read_vcf(str(path))
+	reference = read_vcf("tests/data/test.vcf")
+	assert vcf.dtypes.equals(reference.dtypes)
+	assert vcf['POS'].tolist() == list(range(n_variants))
+	assert vcf['INFO'].tolist() == ["DB=x#2"] * n_variants
+	assert vcf['FORMAT'].isna().all()
+
+
+@pytest.mark.parametrize("n_header", [1, 1023, 1024, 1025, 3000])
+def test_read_vcf_header_lengths(tmp_path, n_header):
+	path = tmp_path / "test.vcf"
+	path.write_text("##contig=<ID=1>\n" * n_header + VCF_HEADER +
+		"\nchr1\t10\t.\tA\tC\t.\tPASS\tAC=1\n")
+	assert read_vcf(str(path))['POS'].tolist() == [10]
+
+
+def test_read_vcf_too_few_columns(tmp_path):
+	path = tmp_path / "test.vcf"
+	path.write_text("##fileformat=VCFv4.3\nchr1\t10\t.\tA\tC\n")
+	assert_raises(pandas.errors.ParserError, read_vcf, str(path))
+
+
 ###
 
 
@@ -5006,3 +5070,276 @@ def test_cast_float16_strided():
 	assert out[:, ::2].view(numpy.uint16).tobytes() == numpy.ascontiguousarray(
 		expected).view(numpy.uint16).tobytes()
 	assert (out[:, 1::2] == 7).all()
+
+
+##
+
+
+def _random_genome(tmp_path, lengths=(600, 400), n_N=0):
+	"""A genome as strings and as the path to a FASTA file, in mixed case."""
+
+	state = numpy.random.RandomState(0)
+	genome = {}
+	for i, length in enumerate(lengths):
+		chars = state.choice(list('ACGT'), size=length)
+		chars[state.choice(length, size=n_N, replace=False)] = 'N'
+		genome["chr{}".format(i + 1)] = ''.join(chars)
+
+	path = tmp_path / "genome.fa"
+	with open(path, "w") as outfile:
+		for chrom, seq in genome.items():
+			seq = seq[:100] + seq[100:200].lower() + seq[200:]
+			outfile.write(">{}\n{}\n".format(chrom, seq))
+
+	return genome, str(path)
+
+
+def _frame(rows, **kwargs):
+	return pandas.DataFrame(rows, columns=['CHROM', 'POS', 'REF', 'ALT'],
+		**kwargs)
+
+
+def _random_variants(genome, n, max_len, random_state=0):
+	"""Alleles of independent random lengths, so every kind of variant occurs,
+	at any position of the genome, with some alleles in lower case."""
+
+	state = numpy.random.RandomState(random_state)
+	rows = []
+	for _ in range(n):
+		chrom = state.choice(list(genome))
+		pos = state.randint(len(genome[chrom]))
+		n_ref, n_alt = state.randint(1, max_len + 1, size=2)
+		if state.rand() < 0.3:
+			n_ref = n_alt = 1
+
+		ref = genome[chrom][pos:pos+n_ref]
+		alt = ''.join(state.choice(list('ACGT'), size=n_alt))
+		if state.rand() < 0.5:
+			alt = ref[0].replace('N', 'A') + alt[1:]
+		if state.rand() < 0.2:
+			ref, alt = ref.lower(), alt.lower()
+
+		rows.append((chrom, pos + 1, ref, alt))
+
+	return _frame(rows)
+
+
+def _edited_windows(genome, variants, in_window):
+	"""The windows of both alleles from edits to the chromosome's string, or
+	None where a window does not fit."""
+
+	windows = []
+	for chrom, pos, ref, alt in variants[['CHROM', 'POS', 'REF', 'ALT']].values:
+		seq, start = genome[chrom], pos - 1 - in_window // 2
+		edited = seq[:pos-1] + alt.upper() + seq[pos-1+len(ref):]
+		end = start + in_window
+		# An insertion lengthens the edited chromosome, but the reference
+		# window still has to fit on the original one.
+		if start < 0 or end > min(len(seq), len(edited)):
+			windows.append(None)
+		else:
+			windows.append((seq[start:end], edited[start:end]))
+
+	return windows
+
+
+@pytest.mark.parametrize("in_window", [40, 41])
+@pytest.mark.parametrize("n_N", [0, 60])
+def test_extract_variants_matches_string_edits(tmp_path, in_window, n_N):
+	genome, path = _random_genome(tmp_path, n_N=n_N)
+	variants = _random_variants(genome, 1000, 12)
+
+	expected = _edited_windows(genome, variants, in_window)
+	kept = [i for i, windows in enumerate(expected) if windows is not None]
+	with pytest.warns(TangermemeWarning, match="{} with a window that runs off "
+		"the chromosome\\.$".format(1000 - len(kept))):
+		X_ref, X_alt, variants_ = extract_variants(variants, path,
+			in_window=in_window)
+
+	assert 0 < len(kept) < 1000
+	n_ref, n_alt = variants_.REF.str.len(), variants_.ALT.str.len()
+	assert (n_ref > n_alt).sum() > 100 and (n_ref < n_alt).sum() > 100
+	assert ((n_ref == n_alt) & (n_ref > 1)).sum() > 10
+
+	pandas.testing.assert_frame_equal(variants_, variants.iloc[kept])
+	for X, k in (X_ref, 0), (X_alt, 1):
+		assert X.dtype == torch.int8 and X.shape == (len(kept), 4, in_window)
+		assert [characters(x, allow_N=True) for x in X] == [expected[i][k]
+			for i in kept]
+
+
+def test_extract_variants_window_reaches_chromosome_ends():
+	# The first and last positions whose windows fit. A deletion's alternate
+	# window needs as many more bases on the right as it deletes.
+	X = random_one_hot((1, 4, 100), random_state=0)[0]
+	seq = characters(X)
+	rows = [("chr1", p + 1, seq[p], 'A') for p in (9, 10, 90, 91)]
+	rows += [("chr1", p + 1, seq[p:p+4], seq[p]) for p in (10, 87, 88)]
+	rows += [("chr1", p + 1, seq[p], seq[p] + 'ACG') for p in (9, 10, 90, 91)]
+
+	with pytest.warns(TangermemeWarning, match="Dropped 5 of 11"):
+		result = extract_variants(_frame(rows), {'chr1': X}, in_window=20)
+
+	assert result.variants.index.tolist() == [1, 2, 4, 5, 8, 9]
+	assert characters(result.X_alt[3]) == seq[77:88] + seq[91:100]
+
+
+def test_extract_variants_long_deletion_leaves_others_alone():
+	# Neither the window nor the filtering of a short variant depends on the
+	# longest deletion in the same call.
+	X = random_one_hot((1, 4, 300), random_state=0)[0]
+	seq = characters(X)
+	short = [("chr1", 251, seq[250:252], seq[250]), ("chr1", 252, seq[251], 'A')]
+	long = ("chr1", 101, seq[100:145], seq[100])
+
+	X_ref, X_alt, _ = extract_variants(_frame(short), {'chr1': X}, in_window=96)
+	X_ref2, X_alt2, _ = extract_variants(_frame(short + [long]), {'chr1': X},
+		in_window=96)
+
+	assert torch.equal(X_ref, X_ref2[:2]) and torch.equal(X_alt, X_alt2[:2])
+	assert characters(X_alt2[2]) == seq[52:101] + seq[145:192]
+
+
+@pytest.mark.parametrize("row, reason", [
+	(("chr1", 51, None, "<DEL>"), "1 with an ALT that is not a sequence"),
+	(("chr1", 51, None, "*"), "1 with an ALT that is not a sequence"),
+	(("chr1", 51, None, "."), "1 with an ALT that is not a sequence"),
+	(("chr1", 51, None, ""), "1 with an ALT that is not a sequence"),
+	(("chr1", 51, None, "G]chr1:70]"), "1 with an ALT that is not a sequence"),
+	(("chr1", 51, None, "AN"), "1 with an ALT that is not a sequence"),
+	(("chr1", 51, None, float("nan")), "1 with an ALT that is not a sequence"),
+	(("chr9", 51, None, "A"), "1 on chromosomes that are not in the sequences "
+		"\\(chr9\\)"),
+	(("chr1", 51, None, "A" * 11), "1 with an allele longer than the 10 "
+		"positions the window has for it"),
+	(("chr1", 5, None, "A"), "1 with a window that runs off the chromosome"),
+	(("chr1", 0, "A", "A"), "1 with a window that runs off the chromosome"),
+	(("chr1", 51, "mismatch", "A"), "1 with a REF that does not match the "
+		"sequences"),
+	(("chr1", 51, "", "A"), "1 with a REF that does not match the sequences"),
+	(("chr1", 51, "<X>", "A"), "1 with a REF that does not match the "
+		"sequences"),
+	(("chr1", 51, "\u00e9", "A"), "1 with a REF that does not match the "
+		"sequences"),
+])
+def test_extract_variants_drop_reasons(row, reason):
+	X = random_one_hot((1, 4, 100), random_state=0)[0]
+	seq = characters(X)
+	chrom, pos, ref, alt = row
+	if ref is None:
+		ref = seq[pos-1]
+	elif ref == "mismatch":
+		ref = seq[pos-1:pos+1] + "ACGT"[("ACGT".index(seq[pos+1]) + 1) % 4]
+
+	good = [("chr1", p + 1, seq[p], "A") for p in (30, 40)]
+	with pytest.warns(TangermemeWarning, match="^Dropped 1 of 3 alternate "
+		"alleles: {}\\.$".format(reason)) as record:
+		result = extract_variants(_frame([good[0], (chrom, pos, ref, alt),
+			good[1]]), {'chr1': X}, in_window=20)
+
+	assert len(record) == 1
+	assert result.variants.index.tolist() == [0, 2]
+	assert characters(result.X_ref[1]) == seq[30:50]
+
+
+def test_extract_variants_warns_once_with_every_reason_and_build():
+	X = random_one_hot((1, 4, 100), random_state=0)[0]
+	seq = characters(X)
+	other = {"A": "C", "C": "G", "G": "T", "T": "A"}
+	rows = [("chr1", p + 1, other[seq[p]], "A") for p in (40, 41, 42)]
+	rows += [("chr1", 51, seq[50], "A,<DEL>"), ("chr1", 2, seq[1], "A")]
+
+	with pytest.warns(TangermemeWarning) as record:
+		result = extract_variants(_frame(rows), {'chr1': X}, in_window=20)
+
+	assert [str(w.message) for w in record] == ["Dropped 5 of 6 alternate "
+		"alleles: 1 with an ALT that is not a sequence; 1 with a window that "
+		"runs off the chromosome; 3 with a REF that does not match the "
+		"sequences. Most REFs do not match, so check that the variants and the "
+		"sequences are on the same genome build."]
+	assert result.variants.index.tolist() == [3]
+
+
+@pytest.mark.parametrize("rows", [[], [("chr1", 51, "A", "<DEL>")]])
+def test_extract_variants_empty(tmp_path, rows):
+	_, path = _random_genome(tmp_path)
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", TangermemeWarning)
+		X_ref, X_alt, variants = extract_variants(_frame(rows), path,
+			in_window=20)
+
+	assert X_ref.shape == X_alt.shape == (0, 4, 20)
+	assert X_ref.dtype == X_alt.dtype == torch.int8
+	assert len(variants) == 0
+	assert variants.columns.tolist() == ['CHROM', 'POS', 'REF', 'ALT']
+
+
+def test_extract_variants_multiallelic_index():
+	X = random_one_hot((1, 4, 100), random_state=0)[0]
+	seq = characters(X)
+	variants = _frame([("chr1", 41, seq[40], "A,CC,<DEL>"),
+		("chr1", 51, seq[50:53], "T,GGGG")], index=[7, 7])
+	variants['ID'] = ['rs1', 'rs2']
+	original = variants.copy()
+
+	with pytest.warns(TangermemeWarning, match="Dropped 1 of 5"):
+		X_ref, X_alt, variants_ = extract_variants(variants, {'chr1': X},
+			in_window=20)
+
+	pandas.testing.assert_frame_equal(variants, original)
+	assert variants_.index.tolist() == [7, 7, 7, 7]
+	assert variants_['ID'].tolist() == ['rs1', 'rs1', 'rs2', 'rs2']
+	assert variants_['ALT'].tolist() == ['A', 'CC', 'T', 'GGGG']
+	assert characters(X_alt[1]) == seq[30:40] + "CC" + seq[41:49]
+	assert characters(X_alt[2]) == seq[40:50] + "T" + seq[53:62]
+
+
+def test_extract_variants_sources_agree(tmp_path):
+	# A path, an open file and a dictionary give the same sequences, and a
+	# dictionary's dtype is kept.
+	genome, path = _random_genome(tmp_path)
+	variants = _random_variants(genome, 100, 5)
+	arrays = {chrom: one_hot_encode(seq).numpy().astype(numpy.float32)
+		for chrom, seq in genome.items()}
+
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", TangermemeWarning)
+		result = extract_variants(variants, path, in_window=30)
+		fasta = pyfaidx.Fasta(path)
+		for sequences, dtype in (fasta, torch.int8), (arrays, torch.float32):
+			result_ = extract_variants(variants, sequences, in_window=30)
+			assert result_.X_ref.dtype == result_.X_alt.dtype == dtype
+			assert torch.equal(result_.X_ref, result.X_ref.type(dtype))
+			assert torch.equal(result_.X_alt, result.X_alt.type(dtype))
+
+		assert len(fasta['chr1']) == 600
+		fasta.close()
+
+
+def test_extract_variants_vcf(tmp_path):
+	genome, fasta = _random_genome(tmp_path)
+	path = tmp_path / "variants.vcf"
+	path.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\t"
+		"FILTER\tINFO\nchr2\t101\trs1\t{}\tA,TT\t.\tPASS\t.\n".format(
+		genome['chr2'][100]))
+
+	X_ref, X_alt, variants = extract_variants(path, fasta, in_window=20)
+	assert variants['ID'].tolist() == ['rs1', 'rs1']
+	assert characters(X_ref[1]) == genome['chr2'][90:110]
+	assert characters(X_alt[1]) == (genome['chr2'][90:100] + "TT" +
+		genome['chr2'][101:109])
+
+
+def test_extract_variants_alphabet():
+	# Encodings follow the order of the alphabet.
+	X = random_one_hot((1, 4, 100), random_state=0)[0]
+	seq = characters(X, alphabet=list("TGCA"))
+	X_alt = extract_variants(_frame([("chr1", 51, seq[50], "GT")]),
+		{'chr1': X}, in_window=20, alphabet=list("TGCA")).X_alt
+	assert characters(X_alt[0], alphabet=list("TGCA")) == (seq[40:50] + "GT" +
+		seq[51:59])
+
+
+def test_extract_variants_missing_columns():
+	with pytest.raises(ValueError, match="missing REF, ALT"):
+		extract_variants(pandas.DataFrame({'CHROM': ['chr1'], 'POS': [1]}), {})

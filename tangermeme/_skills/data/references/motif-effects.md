@@ -32,8 +32,10 @@ y_before, y_afters = space(model, X, ["AGATAA", "CAGCTG"], spacing=[[5], [10], [
   `(example_idx, start, end)` and return `PerturbationAnnotationsResult`
   with a leading annotation axis: `ablate_annotations` gives
   `(n_annotations, 1, ...)` before and `(n_annotations, 1, n, ...)` after,
-  the `1` being the single example each row is cut from;
+  the `1` being the single example each row is cut from, and takes `args` with
+  one row per example in `X`;
   `marginalize_annotations` gives `(n_annotations, len(X0), ...)` for both.
+  With `func=predict` the original sequences are predicted once each.
 
 ## Backgrounds for marginalize
 

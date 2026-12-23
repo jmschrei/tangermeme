@@ -8,7 +8,9 @@ and `LogSoftmax` (any non-batch axis), `LayerNorm`, `RMSNorm`, `GLU` and
 `tangermeme.deep_lift_shap.BilinearOp`. `Conv*`, `Linear`, `BatchNorm*`,
 `Embedding`, `AvgPool*`, adds, concatenations, reshapes and `masked_fill`
 with a constant are linear and need nothing. Anything else non-linear is
-treated as linear, silently.
+treated as linear, silently. That includes `LSTM`, `GRU` and `RNN`:
+attributions through them run but do not sum to delta; use
+`saturation_mutagenesis` for those models.
 
 Two things escape the rules and need different checks. A **custom module**
 with no rule is visible in `model.modules()`. A **functional call**,
