@@ -35,6 +35,7 @@ y_before, y_afters = space(model, X, ["AGATAA", "CAGCTG"], spacing=[[5], [10], [
   the `1` being the single example each row is cut from, and takes `args` with
   one row per example in `X`;
   `marginalize_annotations` gives `(n_annotations, len(X0), ...)` for both.
+  With `func=predict` the original sequences are predicted once each.
 
 ## Backgrounds for marginalize
 
