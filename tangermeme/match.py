@@ -28,15 +28,6 @@ from .utils import _chunk_rows
 from .utils import TangermemeWarning
 
 
-def _chrom_coords_generator(chrom, chrom_size, width):
-	"""Tiles a given `chrom` from 0 to `chrom_size`, returning region
-	coords of size `width`. Produces chrom_size // width regions,
-	ignoring the remainder."""
-	start = 0
-	for end in range(width, chrom_size+1, width):
-		yield chrom, start, end
-		start = end
-
 def _resize_coords_generator(coords, width):
 	"""Resizes the given `coords` to have size `width` and the same midpoint."""
 	left_flank = width // 2
@@ -63,48 +54,6 @@ def _valid_generator(coords, chrom_sizes):
 	"""Returns a generator filtering the provided `coords` for invalid loci using
 	the `chrom_sizes` dictionary."""
 	return (locus for locus in coords if _valid_locus(*locus, chrom_sizes))
-
-def _sequence_generator_slice(coords, genome):
-	"""Generates the sequences given by `coords` from the sliceable `genome`,
-	e.g. a str, list or tuple."""
-	return (genome[start:end] for _,start,end in coords)
-
-def _sequence_generator_stream(coords, genome_stream):
-	"""Streams the sequences given by `coords` from the pyfaidx `genome_stream`.
-	Returns a generator, so that only one sequence is kept in memory at a time
-	when passing the generator on to an iterator that consumes the sequence."""
-	return (genome_stream[chrom][start:end].seq.upper() for chrom,start,end in coords)
-
-def _sequence_generator_buffered(coords, genome_stream):
-	"""Returns a generator of sequences given by `coords` from the pyfaidx `genome_stream`.
-	The entire chromosomal sequence is loaded into memory. Should mainly be used when
-	there are many coords on each chromosome. If not all coords are on the same chromosome,
-	the coords should definitely be sorted, as otherwise the function will be very inefficient."""
-	buffer_chrom = ''
-	for chrom, start, end in coords:
-		if buffer_chrom != chrom:
-			buffer_chrom = chrom
-			buffer_seq = genome_stream[chrom][:].seq
-		yield buffer_seq[start:end].upper()
-
-def _sequence_generator(coords, genome, buffer = False):
-	"""Wrapper function returning the sequence generator corresponding to the value of
-	`genome` and `buffer`. Takes in a `genome`, which can be either a pyfaidx.Fasta object
-	or a sliceable object like a str, list or tuple. `buffer` is only used for pyfaidx.Fasta
-	objects. `buffer` determines whether the sequences should be streamed (False) or extracted
-	as slices from a buffered chromosomal sequence (True)."""
-	if isinstance(genome, pyfaidx.Fasta):
-		if buffer:
-			return _sequence_generator_buffered(coords, genome)
-		else:
-			return _sequence_generator_stream(coords, genome)
-	else:
-		return _sequence_generator_slice(coords, genome)
-
-def _perc_generator(sequences, chars):
-	"""Calculates the percentage (as a decimal) of `chars` in the provided `sequences`.
-	Returns a generator of these percentages."""
-	return (sum(seq.count(c) for c in chars) / len(seq) for seq in sequences)
 
 # Every ASCII character that is not counted, in either case.
 _NOT_GCN = [char for char in map(chr, range(128)) if char.upper() not in "GCN"]
@@ -202,41 +151,6 @@ def _counts_from_coords(bigwig, coords):
 			counts[i] = numpy.nansum(values[k, :max(lengths[i], 0)])
 
 	return counts
-
-def _calculate_char_perc(sequence, width, chars):
-	"""An internal function returning the percentage of `chars` in `sequence`.
-
-	This method will take in a string `sequence` and return the percentage
-	of each non-overlapping block of length `width` across the sequence
-	containing `chars`. This is usually used to calculate GC percentage but
-	can also be used to calculate the percentage of N's in a sequence.
-
-
-	Parameters
-	----------
-	sequence: str
-		A string made up of the alphabet 'A', 'C', 'G', 'T', 'N'.
-
-	width: int
-		The total width of the window to calculate the GC content for, e.g.,
-		`1000` if you want to calculate this for 1000 bp blocks.
-
-	chars: iterable, such as set, list, tuple or str
-		The characters to look for in the sequence. The returned percentage is
-		the percentage of the original sequence that is one of these characters.
-
-	Returns
-	-------
-	perc: numpy.ndarray, shape=(len(sequence) // width,)
-	"""
-
-	seq_len = len(sequence)
-	num_regions = seq_len // width
-	coords = _chrom_coords_generator(chrom='', chrom_size=seq_len, width=width)
-	seqs = _sequence_generator(coords, sequence)
-	perc = _perc_generator(seqs, chars)
-	perc = numpy.fromiter(perc, dtype=float, count=num_regions)
-	return perc
 
 def _extract_and_filter_chrom(fasta, chrom, in_window, out_window,
 	max_n_perc=0.1, gc_bin_width=0.02, bigwig=None, signal_threshold=None):
@@ -597,7 +511,6 @@ def extract_matching_loci(
 		if bigwig is not None:
 			print("Processing matched loci.")
 			coords = _loci_coords_generator(matched_loci, out_window)
-			num_regions = len(matched_loci)
 			matched_count_max = _counts_from_coords(bigwig, coords).max()
 			print("Peak Robust Signal Minimum: {}".format(robust_min))
 			print("Matched Signal Maximum: {}".format(matched_count_max))

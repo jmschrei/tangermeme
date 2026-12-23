@@ -196,9 +196,6 @@ def greedy_substitution(
 		loss_prev = loss(y[:, output_mask], y_orig[:, output_mask]).mean()
 	else:
 		loss_prev = -y_orig[:, output_mask].mean()
-	
-	
-	loss_orig = loss_prev
 
 	if verbose:
 		print(("Iteration 0 -- Loss: {:4.4}, Improvement: N/A, Idx: N/A, " +

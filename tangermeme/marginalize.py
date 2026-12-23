@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-import numpy
 import torch
 
 from ._annotations import _perturb_annotations
@@ -15,7 +14,6 @@ from .utils import _position_one_hot
 from .utils import _validate_input
 from .utils import PackedSequence
 from .utils import _check_alphabet
-from .utils import one_hot_encode
 
 from .ersatz import substitute
 from .predict import predict

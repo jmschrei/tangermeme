@@ -10,7 +10,6 @@ import numba
 import numpy
 import torch
 
-from tqdm import tqdm
 
 from .utils import _accepts_packed
 from .utils import _check_alphabet

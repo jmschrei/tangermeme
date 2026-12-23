@@ -18,7 +18,6 @@ from numba import types
 from numba.extending import intrinsic
 
 from .utils import _validate_input
-from .utils import characters
 from .utils import TangermemeWarning
 
 
