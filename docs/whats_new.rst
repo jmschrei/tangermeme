@@ -86,6 +86,7 @@ match
 	- ``extract_matching_loci`` gives a ``TangermemeWarning`` with both numbers when there are fewer background regions than loci. It returned the shorter set without saying so.
 	- ``extract_matching_loci`` takes any ``gc_bin_width``. A width such as 0.035 or 0.06 raised an ``IndexError`` when a window's GC content was near 1.
 	- ``extract_matching_loci`` takes the loci and the FASTA as ``os.PathLike`` objects, and skips the track, browser and comment lines of a BED file, as ``extract_loci`` does.
+	- ``extract_matching_loci`` counts G, C and N in one read of each window with the kernel ``extract_loci`` reads FASTA files with, and reads only the bases of a ``bigwig`` that it sums, a chunk of windows at a time. It read each locus twice through pyfaidx, and held the signal of a whole chromosome in float64. The loci returned are the same. Matching 5,000 loci on chr20 to chr22 of hg38 took 0.32 s where it took 5.5 s on one thread, and filtering chr1 with a bigWig peaked at 1.1 GB where it peaked at 5.4 GB.
 
 deep_lift_shap
 --------------
