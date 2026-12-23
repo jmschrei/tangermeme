@@ -5343,3 +5343,31 @@ def test_extract_variants_alphabet():
 def test_extract_variants_missing_columns():
 	with pytest.raises(ValueError, match="missing REF, ALT"):
 		extract_variants(pandas.DataFrame({'CHROM': ['chr1'], 'POS': [1]}), {})
+
+
+def test_read_vcf_quote_marks(tmp_path):
+	infos = ['A=1', '"X', 'A=2', 'X=1"', '"A=3"', 'A="4"']
+	filename = tmp_path / "quotes.vcf"
+	filename.write_text("##fileformat=VCFv4.2\n"
+		"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+		"".join("chr1\t{}\t.\tA\tC\t.\t.\t{}\n".format(i + 1, info)
+			for i, info in enumerate(infos)))
+
+	vcf = read_vcf(filename)
+
+	assert vcf['POS'].tolist() == [1, 2, 3, 4, 5, 6]
+	assert vcf['INFO'].tolist() == infos
+
+
+def test_read_vcf_na_strings(tmp_path):
+	filename = tmp_path / "na.vcf"
+	filename.write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+		"chr1\t1\tNA\tNA\tN\t.\t.\t.\n"
+		"chr1\t5\tnull\tA\tNA\t.\t.\t\n")
+
+	vcf = read_vcf(filename)
+
+	assert vcf['ID'].tolist() == ["NA", "null"]
+	assert vcf['REF'].tolist() == ["NA", "A"]
+	assert vcf['ALT'].tolist() == ["N", "NA"]
+	assert vcf['INFO'].isna().tolist() == [False, True]

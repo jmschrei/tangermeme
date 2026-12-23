@@ -2029,7 +2029,8 @@ def read_vcf(filename: str) -> pandas.DataFrame:
 				return pandas.read_csv(filename, delimiter='\t',
 					names=names[:n_columns], dtype=dtypes,
 					usecols=range(n_columns), skiprows=n_header,
-					compression=compression)
+					compression=compression, quoting=csv.QUOTE_NONE,
+					keep_default_na=False, na_values=[''])
 			except pandas.errors.ParserError:
 				if n_columns == 8:
 					raise
