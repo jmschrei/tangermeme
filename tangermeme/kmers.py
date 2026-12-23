@@ -259,11 +259,11 @@ def gapped_kmers(
 	if isinstance(X, PackedSequence):
 		X = X.to_one_hot()
 
-	X_idxs = X.argmax(axis=1).cpu()
+	X_idxs = X.argmax(axis=1).cpu().numpy()
 	if scores is None:
-		scores = torch.ones_like(X_idxs)
-
-	scores = scores.detach().cpu().numpy()
+		scores = numpy.ones_like(X_idxs)
+	else:
+		scores = scores.detach().cpu().numpy()
 
 	if max_pos is None:
 		max_pos = X.shape[-1]
