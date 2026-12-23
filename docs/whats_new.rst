@@ -165,6 +165,10 @@ plot
 
 	- ``plot_logo`` draws the figure once to place annotations, rather than once per label and once per bar, unless the figure has a layout engine such as ``constrained`` or ``tight``. With 10 annotations on 200 bp it is 10 times faster. The plots are the same.
 
+	- ``plot_logo`` and ``interactive_logo`` draw an annotation that starts at the first position shown or ends at the last one. Both were left out without a warning, so a motif at position 0 was missing from the figure.
+
+	- ``plot_logo`` takes annotations whose scores are integers, which raised a ``ValueError``.
+
 Model state
 -----------
 
