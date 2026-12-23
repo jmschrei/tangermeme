@@ -16,6 +16,15 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+plot
+----
+
+	- ``plot_logo`` and ``interactive_logo`` take ``start`` without ``end`` and ``end`` without ``start``. The logo was cut only when both were given, but the annotations were placed as if it had been, so ``plot_logo(X_attr, annotations=hits, start=50)`` drew the whole sequence with each label 50 positions to the left of its characters.
+
+	- ``plot_pwm`` draws the characters of ``alphabet`` and measures information against a uniform background over them. It drew ``ACGT`` for any alphabet of four characters, and raised an ``IndexError`` for longer ones.
+
+	- ``plot_categorical_scatter`` takes ``colors``, which raised an ``UnboundLocalError``.
+
 
 Version 1.7.0
 =============
