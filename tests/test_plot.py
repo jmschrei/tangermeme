@@ -135,6 +135,27 @@ def test_logo_one_sided_window(X_attr, func, window, full):
 	assert _drawn(ax) == _drawn(ax_full)
 
 
+@pytest.mark.parametrize("layout", [None, 'tight'])
+def test_plot_logo_annotation_draws(X_attr, monkeypatch, layout):
+	"""The figure is drawn once however many annotations there are, but for
+	every label and bar when a layout engine can move the axes."""
+
+	from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+	draws = []
+	draw = FigureCanvasAgg.draw
+	monkeypatch.setattr(FigureCanvasAgg, "draw",
+		lambda self: (draws.append(1), draw(self)))
+
+	annotations = pandas.DataFrame({'motif_name': ['a', 'b', 'c'],
+		'start': [5, 6, 30], 'end': [12, 14, 38], 'score': [1.0, 2.0, 3.0]})
+	_, ax = plt.subplots(layout=layout)
+	plot_logo(X_attr, ax=ax, annotations=annotations)
+
+	assert len(ax.texts) == len(ax.lines) == 3
+	assert len(draws) == (1 if layout is None else 6)
+
+
 def test_plot_logo_all_zero_attributions():
 	X = torch.zeros(4, 30)
 	ax = plot_logo(X)

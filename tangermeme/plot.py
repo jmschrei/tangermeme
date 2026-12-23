@@ -431,7 +431,14 @@ def plot_logo(
 			visible_label_box_objects = []
 			label_text_boxes = []
 			text_box_colors = []
-			
+
+			#a layout engine can move the axes each time the figure is drawn with
+			#another label or bar; without one, a single draw settles the axes
+			figure = ax.get_figure()
+			has_layout_engine = figure.get_layout_engine() is not None
+			if not has_layout_engine:
+				figure.canvas.draw()
+
 			for i,(_, row) in enumerate(annotations_.iterrows()):
 				motif = row.values[0]
 				motif_start = int(row['start'])
@@ -448,7 +455,8 @@ def plot_logo(
 
 				#plot text box in top most position...
 				text_box = ax.text(motif_start, y_offset_labels, text, fontsize=labelsize)
-				ax.get_figure().canvas.draw()
+				if has_layout_engine:
+					figure.canvas.draw()
 				bbox = text_box.get_window_extent()
 
 				#...shift box down if it overlaps with previously drawn boxes
@@ -492,7 +500,8 @@ def plot_logo(
 
 				#plot bar in topmost place...
 				bar = ax.plot(xp, yp, color='0.3', linewidth=linewidth)
-				ax.get_figure().canvas.draw()
+				if has_layout_engine:
+					figure.canvas.draw()
 
 				#...shift bar down if it overlaps with previously drawn bars
 				bar_box = bar[0].get_window_extent()
