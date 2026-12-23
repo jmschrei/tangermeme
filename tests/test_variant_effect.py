@@ -712,3 +712,21 @@ def test_extract_variants_deep_lift_shap(genome, variants):
 	X_attr = align_alleles(X_attr, variants)
 	assert X_attr[1, :, 51:54].isnan().all()
 	assert not X_attr[1, :, 54:].isnan().any()
+
+
+def test_substitution_effect_packed_example_index():
+	X = random_one_hot((3, 4, 12), random_state=0)
+	# Substitutes the character after the one that is there.
+	char = int(X[2, :, 4].argmax() + 1) % 4
+	model = FlattenDense(seq_len=12)
+
+	_, expected = substitution_effect(model, X, [[2, 4, char]], device='cpu')
+	for X_ in X, PackedSequence.from_one_hot(X):
+		y_before, y_after = substitution_effect(model, X_, [[-1, -8, char]],
+			device='cpu')
+		assert_array_almost_equal(y_after, expected)
+		assert (y_before[2] != y_after[2]).any()
+
+		for idx in 3, -4:
+			with pytest.raises(IndexError):
+				substitution_effect(model, X_, [[idx, 4, char]], device='cpu')
