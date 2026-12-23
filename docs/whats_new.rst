@@ -16,6 +16,17 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+seqlet
+------
+
+	- ``tfmodisco_seqlets`` calls the same seqlets whatever the order of the examples in ``X_attr``. Its threshold for each sign is the weakest window that passes ``target_fdr``, or the strongest window when none does, as in the TF-MoDISco procedure. It took the first passing window in the order of ``X_attr``, or the last window, so the threshold was too strict or too loose by an amount that depended on the order. Seqlets change on inputs where neither ``min_passing_frac`` nor ``max_passing_frac`` sets the threshold both before and after. Above 1,000,000 windows the thresholds are set on a random subsample, which still depends on the order.
+
+	- ``tfmodisco_seqlets`` takes attributions that are all positive or all negative, where it raised a ``ValueError`` or a ``ZeroDivisionError``, and returns no seqlets for a constant input, where it raised a ``RuntimeError``.
+
+	- ``recursive_seqlets`` raises a ``ValueError`` when ``X`` or ``X_control`` holds a NaN or infinite value. One such value in ``X`` made every p-value meaningless and returned an empty dataframe without a warning.
+
+	- Both seqlet callers take tensors on a CUDA device, tensors that require a gradient, and float16 and bfloat16 tensors, which raised errors. Neither calls numpy functions on tensors, which gave a ``DeprecationWarning`` about ``__array_wrap__`` with numpy 2.
+
 
 Version 1.7.0
 =============
