@@ -1,9 +1,12 @@
 # test_beam_substitution.py
 # Contact: Jacob Schreiber <jmschreiber91@gmail.com>
 
+import itertools
+
 import torch
 import pytest
 
+from tangermeme.utils import one_hot_encode
 from tangermeme.utils import random_one_hot
 from tangermeme.utils import PackedSequence
 from tangermeme.ersatz import substitute
@@ -64,7 +67,7 @@ def test_beam_substitution(X, motifs, device):
 
 	y_hat = predict(model, X_hat, device=device)
 
-	assert_array_almost_equal(y_hat, [[-0.016707]])
+	assert_array_almost_equal(y_hat, [[-0.016410]])
 
 
 def test_beam_substitution_equals_greedy(X, motifs, device):
@@ -95,6 +98,42 @@ def test_beam_substitution_n_best(X, motifs, device):
 	losses = ((torch.tensor([[10.0]]) - y_hat) ** 2).sum(dim=1)
 	assert (losses[:-1] <= losses[1:]).all()
 	assert len(torch.unique(X_hat, dim=0)) == 3
+
+
+@pytest.mark.parametrize("kwargs", [
+	dict(beam_size=4),
+	dict(beam_size=16),
+	dict(beam_size=16, motifs=['GAATTC', 'CACGTG', 'AAA'])
+], ids=["4", "16", "palindromes"])
+def test_beam_substitution_keeps_beam_size(X, kwargs, device):
+	# The same sequence reached by two orders of edits, a palindrome and its
+	# reverse complement, or edits that change nothing, takes one slot.
+	torch.manual_seed(0)
+	model = SmallDeepSEA()
+	n = kwargs["beam_size"]
+
+	for max_iter in range(1, 5):
+		X_hat = beam_substitution(model, X, n_best=n, max_iter=max_iter, tol=-1,
+			device=device, **kwargs)
+		assert len(torch.unique(X_hat, dim=0)) == len(X_hat) == n
+
+
+def test_beam_substitution_exhaustive(device):
+	# Over the 1 + 12 + 54 sequences within two edits of a 4 bp sequence, the
+	# beam holds every one within one edit, so the ranking is that of a full
+	# enumeration.
+	torch.manual_seed(0)
+	model = FlattenDense(seq_len=4, n_outputs=1)
+	X = one_hot_encode('ACGT').unsqueeze(0)
+
+	seqs = [''.join(s) for s in itertools.product('ACGT', repeat=4)]
+	seqs = [s for s in seqs if sum(a != b for a, b in zip(s, 'ACGT')) <= 2]
+	X_all = torch.stack([one_hot_encode(s) for s in seqs])
+	y_all = predict(model, X_all, device=device)[:, 0]
+
+	X_hat = beam_substitution(model, X, beam_size=13, n_best=13, max_iter=2,
+		tol=-1, device=device)
+	assert torch.equal(X_hat, X_all[y_all.argsort(descending=True)[:13]])
 
 
 def test_beam_substitution_max_iter_default(X, motifs, device):
