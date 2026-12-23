@@ -2492,6 +2492,18 @@ def test_deep_lift_shap_cleans_up_hooks_on_exception(X, device):
 			"_NON_LINEAR_OPS leaked after exception"
 
 
+def test_deep_lift_shap_no_grad(X, references, device):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 1))
+	expected = deep_lift_shap(model, X, references=references, device=device)
+
+	with torch.no_grad():
+		X_attr = deep_lift_shap(model, X, references=references, device=device)
+
+	assert_array_almost_equal(X_attr, expected, 6)
+
+
 def test_deep_lift_shap_dtype_param(X, device):
 	torch.manual_seed(0)
 	model = FlattenDense(n_outputs=1)

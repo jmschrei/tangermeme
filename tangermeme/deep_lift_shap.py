@@ -749,8 +749,6 @@ def deep_lift_shap(
 				# the batch of examples and the batch of references and running
 				# the forward and backward passes that have been modified by
 				# the above hooks.
-				X_ = torch.cat([_X, _references])
-
 				if use_autocast:
 					autocast_ctx = torch.autocast(device_type=device.type, dtype=dtype)
 				else:
@@ -760,6 +758,8 @@ def deep_lift_shap(
 
 				# Calculate the gradients using the rescale rule
 				with torch.autograd.set_grad_enabled(True):
+					X_ = torch.cat([_X, _references])
+
 					with autocast_ctx:
 						if _args is not None:
 							_args = (torch.cat([arg, arg]) for arg in _args)
