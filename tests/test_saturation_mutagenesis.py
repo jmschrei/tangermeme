@@ -762,7 +762,13 @@ def _assert_close(a, b, rtol=1e-4, atol=1e-5):
 
 
 @pytest.mark.parametrize("name", FAST_MODELS)
-def test_saturation_mutagenesis_fast_matches(X0, device, force_fast, name):
+def test_saturation_mutagenesis_fast_matches(X0, device, force_fast, name,
+	request):
+	# The two paths batch its convolutions differently, and TF32 rounding
+	# alone exceeds the tolerance.
+	if name == "InceptionConv":
+		request.getfixturevalue("no_tf32")
+
 	torch.manual_seed(0)
 	model = FAST_MODELS[name]()
 

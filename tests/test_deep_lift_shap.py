@@ -1290,7 +1290,7 @@ MAX_POOL_1D = {
 
 @pytest.mark.parametrize("layers,length,seed,n_shuffles,n_outside",
 	list(MAX_POOL_1D.values()), ids=list(MAX_POOL_1D))
-def test_deep_lift_shap_max_pool_1d(X, device, layers, length, seed,
+def test_deep_lift_shap_max_pool_1d(X, device, no_tf32, layers, length, seed,
 	n_shuffles, n_outside):
 	torch.manual_seed(seed)
 	model = torch.nn.Sequential(*layers())

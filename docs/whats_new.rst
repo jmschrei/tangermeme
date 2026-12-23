@@ -16,6 +16,11 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+deep_lift_shap
+--------------
+
+	- The docstring says that float32 convolutions run in TF32 on recent NVIDIA GPUs, what that does to attributions, and how to turn it off with ``torch.backends.cudnn.allow_tf32 = False``. It gave the difference between two GPU calls as 1e-8 to 1e-5, which does not cover calls with different values of ``batch_size``. On an H200, with 8 sequences and 20 references each, the largest error against float64 is 6e-4 to 5e-3 of the largest attribution with TF32 on, for the counts heads of BPNet and ChromBPNet and for Malinois, Beluga and Sei. Turning it off lowers the error to between 2e-7 and 8e-4 and takes 1.2x (BPNet) to 5.5x (Sei) as long.
+
 
 Version 1.7.0
 =============
