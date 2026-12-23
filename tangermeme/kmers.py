@@ -23,7 +23,7 @@ def kmers(
 	X: torch.Tensor | PackedSequence,
 	k: int,
 	scores: torch.Tensor | None = None,
-) -> scipy.sparse.csr_matrix:
+) -> torch.Tensor:
 	"""Extract all k-mers found in a sequence, optionally weighted by a score.
 
 	This function will count the number of k-mers found in each sequence and
@@ -258,21 +258,18 @@ def gapped_kmers(
 	if isinstance(X, PackedSequence):
 		X = X.to_one_hot()
 
-	X_idxs = X.argmax(axis=1).cpu()
+	X_idxs = X.argmax(axis=1).cpu().numpy()
 	if scores is None:
-		scores = torch.ones_like(X_idxs)
-
-	scores = scores.cpu()
+		scores = numpy.ones_like(X_idxs)
+	else:
+		scores = scores.detach().cpu().numpy()
 
 	if max_pos is None:
 		max_pos = X.shape[-1]
 
 	X_scores = numpy.zeros((X.shape[0], max_pos, 3))
 	for i in range(X.shape[0]):
-		if scores is not None:
-			score_idxs = numpy.argsort(-scores[i])[:max_pos].sort().values
-		else:
-			score_idxs = numpy.arange(X.shape[-1])
+		score_idxs = numpy.sort(numpy.argsort(-scores[i])[:max_pos])
 
 		X_scores[i, :, 0] = score_idxs
 		X_scores[i, :, 1] = X_idxs[i, score_idxs]

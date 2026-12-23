@@ -30,6 +30,7 @@ deep_lift_shap and pisa
 	- ``pisa`` casts ``X``, ``references`` and ``args`` to the dtype of the model's parameters, as ``deep_lift_shap`` does. An int8 ``X`` or ``references`` raised ``only Tensors of floating point dtype can require gradients``, and float32 inputs to a float64 model raised a dtype mismatch.
 	- ``pisa`` raises the relative convergence warning that ``deep_lift_shap`` raises, once per example, when the mean convergence delta exceeds 1% of the mean absolute output difference. Without it, an operation with no DeepLIFT rule went unreported in a model whose outputs are small.
 	- ``deep_lift_shap`` and ``pisa`` can be called under ``torch.no_grad()``, where they raised an error.
+	- ``pisa`` takes a model whose weights are all float64 buffers, where it raised a dtype mismatch.
 	- ``pisa`` is faster when a model has few outputs. It ran one more backward pass per reference, only to free the graph, and ran ``batch_size`` copies of each example-reference pair even for a model with fewer outputs. On a small convolutional model with 200 bp inputs and the default ``batch_size``, a call takes 0.07x as long with 1 output and 0.16x with 8 on one CPU thread, and 0.76x and 0.86x on an H200. On a CUDA device the smaller batch can change an attribution within the kernels' rounding error.
 
 ablate, marginalize and space
@@ -156,6 +157,7 @@ kmers
 -----
 
 	- ``gapped_kmers`` works on sequences with fewer distinct gapped k-mers than ``max_gkmers``. It raised a ``SystemError``, or, when a sequence had exactly one, multiplied its value by ``max_gkmers``. Such a row now holds only the gapped k-mers the sequence has.
+	- ``gapped_kmers`` takes scores that require a gradient, which raised a ``RuntimeError``, and no longer gives numpy 2's ``DeprecationWarning`` about ``__array_wrap__``.
 	- ``kmers`` and ``gapped_kmers`` take sequences and scores on CUDA, which raised errors. ``kmers`` returns its counts on the device of ``X``.
 	- ``kmers`` adds up character indices rather than running a convolution, with the same counts: 256 sequences of 2,114 bp took 1.9 ms at ``k=6`` where they took 11.9 ms on one thread. ``gapped_kmers`` keeps its compiled kernel in numba's cache, so only the first process that calls it spends the seconds the compilation takes.
 

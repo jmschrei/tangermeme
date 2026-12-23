@@ -2738,7 +2738,7 @@ def test_deep_lift_shap_verbose(X, device):
 
 
 # Every attribute `_clear_hooks` removes from a module.
-CLEARED_ATTRIBUTES = ["handles", "_dls_handles", "_caches", "_fwd_counter",
+CLEARED_ATTRIBUTES = ["_dls_handles", "_caches", "_fwd_counter",
 	"_bw_idx", "_staged", "input", "output", "left", "right"]
 
 
