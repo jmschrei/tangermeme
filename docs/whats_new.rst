@@ -16,6 +16,19 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+deep_lift_shap, pisa and saliency
+---------------------------------
+
+	- ``deep_lift_shap`` and ``pisa`` attach their rule to a module that already carries a backward hook of the user's own. The module was skipped and treated as linear, so the attributions through it did not sum to the change in output.
+	- A model that keeps its own list in an attribute named ``handles`` keeps it. ``deep_lift_shap`` and ``pisa`` removed the hooks in that list and deleted the attribute.
+	- ``deep_lift_shap``, ``pisa`` and ``saliency`` run on a CUDA device for a model with a ``torch.nn.LSTM``, ``torch.nn.GRU`` or ``torch.nn.RNN``, where they raised ``RuntimeError: cudnn RNN backward can only be called in training mode``. ``deep_lift_shap`` and ``pisa`` have no rule for these layers, so they treat them as linear and the attributions do not sum to the change in output.
+
+Model state
+-----------
+
+	- Every function that puts a model in eval mode for the length of a call restores the training mode of each of its modules. Only the mode of the whole model was recorded, so a frozen submodule of a model being trained, such as a batch norm in eval mode, came back in training mode and further training updated its running statistics.
+	- A model with buffers but no parameters is returned to the device it came from; it was left on ``device``.
+
 
 Version 1.7.0
 =============

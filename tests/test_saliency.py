@@ -23,6 +23,7 @@ from .toy_models import Conv
 from .toy_models import FlattenDense
 from .toy_models import ConvAvgDense
 from .toy_models import ConvDense
+from .toy_models import ConvRNN
 from .toy_models import LinearConv
 from ._packed import assert_same
 from ._packed import with_N
@@ -282,6 +283,18 @@ def test_saliency_preserves_model_state(X, device):
 
 	assert model.training
 	assert next(model.parameters()).device == torch.device('cpu')
+
+
+@pytest.mark.parametrize("cls", [torch.nn.LSTM, torch.nn.GRU])
+def test_saliency_rnn(X, device, cls):
+	torch.manual_seed(0)
+	model = ConvRNN(cls)
+
+	X_attr = saliency(model, X, device=device)
+
+	assert_array_almost_equal(X_attr, saliency(model, X, device="cpu"), 4)
+	assert model.rnn.training
+	assert model.rnn.dropout == 0.5
 
 
 def test_saliency_does_not_mutate_input(X, device):

@@ -25,6 +25,7 @@ from tangermeme.pisa import pisa
 
 from .toy_models import SumModel
 from .toy_models import ConvBilinear
+from .toy_models import ConvRNN
 from .toy_models import ConvRuleSeq
 from .toy_models import SharedRuleSeq
 from .toy_models import TransformerBlock
@@ -542,6 +543,22 @@ def test_pisa_preserves_model_state(X, device):
 		assert len(getattr(module, "handles", [])) == 0
 		assert len(module._forward_hooks) == 0
 		assert len(module._backward_hooks) == 0
+
+
+@pytest.mark.parametrize("cls", [torch.nn.LSTM, torch.nn.GRU])
+def test_pisa_rnn(X, references, device, cls):
+	torch.manual_seed(0)
+	model = ConvRNN(cls)
+
+	# No rule covers an RNN, so the deltas are large. A `batch_size` of 1 runs
+	# several backward passes over one forward pass.
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", category=RuntimeWarning)
+		X_attr = pisa(model, X, references=references, batch_size=1,
+			device=device)
+		X_attr_cpu = pisa(model, X, references=references, device="cpu")
+
+	assert_array_almost_equal(X_attr, X_attr_cpu, 4)
 
 
 def test_pisa_cleans_up_hooks_on_exception(X, device):
@@ -1137,8 +1154,8 @@ def test_pisa_shared_module_cleanup(X):
 	pisa(model, X[:1, :, :12], device='cpu', n_shuffles=1, random_state=0)
 
 	for module in model.modules():
-		for name in ("handles", "_caches", "_fwd_counter", "_bw_idx",
-			"_staged", "input", "output", "left", "right"):
+		for name in ("handles", "_dls_handles", "_caches",
+			"_fwd_counter", "_bw_idx", "_staged", "input", "output", "left", "right"):
 			assert name not in module.__dict__
 
 

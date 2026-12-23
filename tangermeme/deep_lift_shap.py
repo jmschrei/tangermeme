@@ -13,6 +13,8 @@ import torch
 from tqdm import trange
 
 from ._compat import _autocast_supported, _resolve_device
+from ._compat import _cudnn_rnn_backward
+from ._compat import _preserve_model_state
 from .ersatz import dinucleotide_shuffle
 from .results import AttributionReferencesResult
 from .utils import _accepts_packed
@@ -110,7 +112,8 @@ def hypothetical_attributions(
 
 
 def _register_hooks(module): 
-	if len(module._backward_hooks) > 0:
+	# `model.apply` visits a module once per parent that holds it.
+	if "_dls_handles" in module.__dict__:
 		return
 	if not isinstance(module, tuple(module._NON_LINEAR_OPS.keys())):
 		return
@@ -118,9 +121,9 @@ def _register_hooks(module):
 	module._caches = {}
 	module._fwd_counter = 0
 
-	module.handles = []
-	module.handles.append(module.register_forward_hook(_f_hook))
-	module.handles.append(module.register_full_backward_hook(_b_hook))
+	module._dls_handles = []
+	module._dls_handles.append(module.register_forward_hook(_f_hook))
+	module._dls_handles.append(module.register_full_backward_hook(_b_hook))
 
 
 def _reset_caches(module):
@@ -144,11 +147,8 @@ def _reset_caches(module):
 
 
 def _clear_hooks(module):
-	if hasattr(module, "handles") and len(module.handles) > 0:
-		for handle in module.handles:
-			handle.remove()
-
-		del module.handles
+	for handle in module.__dict__.pop("_dls_handles", ()):
+		handle.remove()
 
 	for name in ("_caches", "_fwd_counter", "_bw_idx", "_staged"):
 		if name in module.__dict__:
@@ -234,8 +234,8 @@ def _attributing(model, device, nonlinear_ops):
 	Parameters
 	----------
 	model: torch.nn.Module
-		The model being attributed. It is left on the device it came from and
-		in the training mode it came in.
+		The model being attributed. It is left on the device it came from, and
+		each of its modules in the training mode it came in.
 
 	device: str or torch.device
 		The device to run the pass on, already resolved.
@@ -250,30 +250,19 @@ def _attributing(model, device, nonlinear_ops):
 		A context manager wrapping the attribution pass.
 	"""
 
-	try:
-		_orig_device = next(model.parameters()).device
-	except StopIteration:
-		_orig_device = None
-	_was_training = model.training
+	with (_preserve_model_state(model, device),
+		_cudnn_rnn_backward(model, device)):
+		try:
+			for module in model.modules():
+				module._NON_LINEAR_OPS = nonlinear_ops
 
-	model.to(device).eval()
-
-	try:
-		for module in model.modules():
-			module._NON_LINEAR_OPS = nonlinear_ops
-
-		model.apply(_register_hooks)
-		yield
-	finally:
-		model.apply(_clear_hooks)
-		for module in model.modules():
-			if hasattr(module, "_NON_LINEAR_OPS"):
-				del module._NON_LINEAR_OPS
-
-		if _was_training:
-			model.train()
-		if _orig_device is not None and _orig_device != device:
-			model.to(_orig_device)
+			model.apply(_register_hooks)
+			yield
+		finally:
+			model.apply(_clear_hooks)
+			for module in model.modules():
+				if hasattr(module, "_NON_LINEAR_OPS"):
+					del module._NON_LINEAR_OPS
 
 
 def _squeeze_output(y, name):
