@@ -114,7 +114,7 @@ def annotate_seqlets(
 			X_seqlets.append(_position_one_hot(X, int(example_idx), start, end,
 				dtype=torch.float32))
 		else:
-			X_seqlets.append(X[example_idx, :, start:end])
+			X_seqlets.append(X[example_idx, :, start:end].detach().cpu())
 
 	# memelite sets numba's thread count to n_jobs unchecked, which raises
 	# above the threads numba allows.

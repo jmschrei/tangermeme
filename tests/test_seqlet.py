@@ -1832,3 +1832,28 @@ def test_recursive_seqlets_control_no_threshold_typed_empty_frame():
 	assert seqlets['attribution'].dtype == numpy.float64
 	assert seqlets['p-value'].dtype == numpy.float64
 	assert len(fdr) > 0
+
+
+def test_tfmodisco_seqlets_none_found_dtypes():
+	torch.manual_seed(0)
+	X_attr = torch.randn(3, 200)[:, :30]
+
+	seqlets = tfmodisco_seqlets(X_attr)
+
+	assert len(seqlets) == 0
+	assert [str(dtype) for dtype in seqlets.dtypes] == ['int64', 'int64',
+		'int64', 'float64']
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.int32])
+def test_tfmodisco_seqlets_attr_dtypes(dtype):
+	torch.manual_seed(0)
+	X_attr = torch.randn(4, 300)
+	X_attr[:, 100:110] += 5
+	X_attr[:, 200:210] -= 5
+	X_attr = torch.round(X_attr * 100)
+
+	expected = tfmodisco_seqlets(X_attr)
+	assert len(expected) > 0
+	pandas.testing.assert_frame_equal(tfmodisco_seqlets(X_attr.type(dtype)),
+		expected)
