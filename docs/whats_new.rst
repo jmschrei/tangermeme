@@ -12,6 +12,8 @@ Unreleased
 io
 --
 
+	- ``extract_loci`` passes ``absent='zero'`` when it reads bigWigs, so a locus on a chromosome a bigWig lacks is still zero with a ``TangermemeWarning`` on a figwig where such a read raises. It needs a figwig whose bigWig reads take ``absent``, which 0.3.2 does not.
+
 	- ``extract_loci`` takes ``signal_dtype`` and ``in_signal_dtype``, the dtypes the signals and in_signals are returned in. Read counts held as ``numpy.uint16`` take half the memory of float32, exactly up to 65,535. bigWigs, and a figwig file whose tracks float32 holds exactly, are read by figwig straight into the dtype; other signals are read a group of loci at a time, so the float32 values of every locus are not held at once. A value outside the dtype's range is capped to it and one inside that the dtype does not hold is rounded to the nearest value it holds, with a ``TangermemeWarning`` giving how many of each. ``min_counts`` and ``max_counts`` are measured on the values as read. The default, float32, returns the values as before.
 
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.

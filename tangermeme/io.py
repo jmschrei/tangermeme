@@ -477,10 +477,6 @@ def _extract_locus_signal(signals, chrom, start, end):
 	return values
 
 
-# The start of the warning figwig gives for windows on chromosomes that a
-# bigWig does not have, which `_extract_signals` replaces with its own.
-_FIGWIG_ABSENT_CHROMS = r"\d+ windows are on chromosomes not in "
-
 # The number of values of the target signal that `extract_loci` holds at once
 # while it measures counts for `min_counts` and `max_counts`.
 _COUNT_VALUES = 1 << 24
@@ -618,11 +614,8 @@ def _extract_signals(signals, chroms, starts, width, n_jobs, warn=True,
 		if isinstance(signal, figwig.FigWigReader)]
 
 	if len(readers) > 0:
-		with warnings.catch_warnings():
-			warnings.filterwarnings("ignore", message=_FIGWIG_ABSENT_CHROMS,
-				category=UserWarning)
-			figwig_values = figwig.read_bigwig([signals[j] for j in readers],
-				chroms, starts, width, n_jobs=n_jobs)
+		figwig_values = figwig.read_bigwig([signals[j] for j in readers],
+			chroms, starts, width, n_jobs=n_jobs, absent='zero')
 
 		_nan_to_num_rows(figwig_values, n_jobs=threads)
 
@@ -985,7 +978,8 @@ def _read_figwig_as(signals, chroms, starts, width, n_jobs, dtype):
 
 	if all(isinstance(signal, figwig.BigWigReader) for signal in signals):
 		read = lambda: figwig.read_bigwig(signals, chroms, starts, width,
-			n_jobs=n_jobs, oob=0.0, dtype=dtype, cast='round', return_counts=True)
+			n_jobs=n_jobs, oob=0.0, absent='zero', dtype=dtype, cast='round',
+			return_counts=True)
 	elif len(signals) == 1 and isinstance(signals[0], figwig.FigWigReader) and \
 			all(track['dtype'] in _FLOAT32_EXACT for track in signals[0].tracks):
 		read = lambda: signals[0].read(chroms, starts, width, dtype=dtype,
@@ -994,10 +988,7 @@ def _read_figwig_as(signals, chroms, starts, width, n_jobs, dtype):
 		return None
 
 	try:
-		with warnings.catch_warnings():
-			warnings.filterwarnings("ignore", message=_FIGWIG_ABSENT_CHROMS,
-				category=UserWarning)
-			values, n_capped, n_rounded = read()
+		values, n_capped, n_rounded = read()
 	except ValueError as error:
 		if re.match(_FIGWIG_NAN, str(error)):
 			return None
