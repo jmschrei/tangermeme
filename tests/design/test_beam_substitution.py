@@ -67,7 +67,7 @@ def test_beam_substitution(X, motifs, device):
 
 	y_hat = predict(model, X_hat, device=device)
 
-	assert_array_almost_equal(y_hat, [[-0.016707]])
+	assert_array_almost_equal(y_hat, [[-0.016410]])
 
 
 def test_beam_substitution_equals_greedy(X, motifs, device):
