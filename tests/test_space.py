@@ -733,6 +733,25 @@ def test_space_func_saturation_mutagenesis(X, device):
 		   -0.0000,  0.0000, -0.0000]]]], 4)
 
 
+def test_space_func_raw_saturation_mutagenesis_multihead(X, device):
+	# The reference and the edited predictions, each with one entry per output
+	# of the model.
+	torch.manual_seed(0)
+	model = ConvDense()
+	kwargs = dict(func=saturation_mutagenesis, raw_outputs=True, device=device,
+		additional_func_kwargs={"start": 48, "end": 51})
+
+	y_before, y_afters = space(model, X[:2], ["ACGTC", "GAGA"], [[1], [5], [7]],
+		**kwargs)
+	assert [[y.shape for y in ys] for ys in y_afters] == [
+		[(2, 3, 12, 98), (2, 3, 3)], [(2, 3, 4, 3, 12, 98), (2, 3, 4, 3, 3)]]
+
+	y_after = space(model, X[:2], ["ACGTC", "GAGA"], [[5]], **kwargs).y_afters
+	for i in range(2):
+		for j in range(2):
+			assert torch.equal(y_afters[i][j][:, 1], y_after[i][j][:, 0])
+
+
 def test_space_rejects_empty_X():
 	from tangermeme.space import space
 	torch.manual_seed(0)

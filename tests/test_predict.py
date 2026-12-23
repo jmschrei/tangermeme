@@ -12,6 +12,7 @@ from tangermeme.utils import PackedSequence
 from tangermeme.predict import predict
 from tangermeme.predict import _to_device
 
+from .toy_models import BufferScore
 from .toy_models import SumModel
 from .toy_models import FlattenDense
 from .toy_models import Conv
@@ -819,3 +820,23 @@ def test_predict_packed_raises(X):
 	X_packed = PackedSequence.from_one_hot(X)
 	assert_raises(ValueError, predict, model, X_packed[:0])
 	assert_raises(ValueError, predict, model, X_packed, args=(X[:5],))
+
+
+def test_predict_preserves_frozen_modules(X, device):
+	torch.manual_seed(0)
+	model = ConvBatchNorm().train()
+	frozen = [m for m in model.modules()
+		if isinstance(m, torch.nn.BatchNorm1d)][0].eval()
+
+	predict(model, X, device=device)
+
+	assert not frozen.training
+	assert all(m.training for m in model.modules() if m is not frozen)
+
+
+def test_predict_buffers_only_device(X, device):
+	model = BufferScore()
+
+	predict(model, X, device=device)
+
+	assert model.weight.device == torch.device("cpu")

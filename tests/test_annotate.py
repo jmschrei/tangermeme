@@ -130,6 +130,54 @@ def test_annotate_seqlets_reverse_complement(X, gata_seqlets):
 ###
 
 
+@pytest.mark.parametrize("packed", [False, True])
+def test_annotate_seqlets_empty(X, gata_seqlets, packed):
+	X = PackedSequence.from_one_hot(X) if packed else X
+	idxs, pvals = annotate_seqlets(X, gata_seqlets.iloc[:0],
+		"tests/data/test.meme", n_nearest=3)
+
+	assert idxs.shape == (0, 3)
+	assert idxs.dtype == torch.int32
+
+	assert pvals.shape == (0, 3)
+	assert pvals.dtype == torch.float64
+
+
+def test_annotate_seqlets_n_nearest_above_motifs(X, gata_seqlets):
+	# test.meme holds 12 motifs.
+	with pytest.raises(ValueError, match="n_nearest=13 .* 12 motifs"):
+		annotate_seqlets(X, gata_seqlets, "tests/data/test.meme",
+			n_nearest=13)
+
+
+@pytest.mark.parametrize("packed", [False, True])
+@pytest.mark.parametrize("row", [
+	(-1, 10, 20), (6, 10, 20), (0, -1, 20), (0, 2100, 2115), (0, 20, 20),
+	(0, 20, 10)
+])
+def test_annotate_seqlets_out_of_range(X, gata_seqlets, row, packed):
+	seqlets = gata_seqlets.copy()
+	seqlets.iloc[3] = row
+
+	X = PackedSequence.from_one_hot(X) if packed else X
+	with pytest.raises(ValueError, match="row 3 is example_idx={}, start={}, "
+		"end={}".format(*row)):
+		annotate_seqlets(X, seqlets, "tests/data/test.meme")
+
+
+def test_annotate_seqlets_sequence_ends(X):
+	# The first and last positions of the first and last examples are in range.
+	seqlets = pandas.DataFrame({'example_idx': [0, 5], 'start': [0, 2104],
+		'end': [10, 2114]})
+	idxs, pvals = annotate_seqlets(X, seqlets, "tests/data/test.meme")
+
+	assert idxs.shape == (2, 1)
+	assert ((pvals > 0) & (pvals <= 1)).all()
+
+
+###
+
+
 def test_count_annotations_small():
 	X = torch.Tensor([[0, 0], [0, 0], [0, 1], [1, 0]])
 	y = count_annotations(X)
@@ -188,6 +236,55 @@ def test_count_annotations_shape(annotations):
 	assert_raises(RuntimeError, count_annotations, annotations, shape=(3, 3))
 	assert_raises(RuntimeError, count_annotations, annotations, shape=(3, 10))
 	assert_raises(RuntimeError, count_annotations, annotations, shape=(39, 3))
+
+
+@pytest.mark.parametrize("dim, shape", [(None, (3, 4)), (0, (4,)), (1, (3,))])
+def test_count_annotations_empty(dim, shape):
+	X = torch.zeros((0, 2), dtype=torch.int64)
+	y = count_annotations(X, shape=(3, 4), dim=dim)
+
+	assert torch.equal(y, torch.zeros(shape, dtype=torch.uint8))
+
+	with pytest.raises(ValueError, match="at least one annotation"):
+		count_annotations(X, dim=dim)
+
+
+@pytest.mark.parametrize("dtype, max_count", [(torch.uint8, 255),
+	(torch.int8, 127), (torch.float16, 2048)])
+@pytest.mark.parametrize("dim", [None, 0, 1])
+def test_count_annotations_overflow(dtype, max_count, dim):
+	# The largest count each dtype holds is returned, and one more raises.
+	X = torch.zeros((max_count + 1, 2), dtype=torch.int64)
+	X[-1] = 1
+
+	y = count_annotations(X, dtype=dtype, dim=dim)
+	assert y.dtype == dtype
+	assert y.max() == max_count
+
+	X[-1] = 0
+	with pytest.raises(ValueError, match="does not fit"):
+		count_annotations(X, dtype=dtype, dim=dim)
+
+	y = count_annotations(X, dtype=torch.int32, dim=dim)
+	assert y.max() == max_count + 1
+
+
+def test_count_annotations_overflow_dim():
+	# Each example holds the annotation once; their sum does not fit.
+	X = torch.stack([torch.arange(300), torch.zeros(300, dtype=torch.int64)],
+		dim=1)
+
+	assert (count_annotations(X) == 1).all()
+	with pytest.raises(ValueError, match="does not fit"):
+		count_annotations(X, dim=0)
+
+
+@pytest.mark.parametrize("dim", [None, 0, 1])
+def test_count_annotations_device(annotations, device, dim):
+	y = count_annotations(annotations.to(device), dim=dim)
+
+	assert y.device.type == "cpu"
+	assert torch.equal(y, count_annotations(annotations, dim=dim))
 
 
 @pytest.mark.parametrize("func", [count_annotations, pairwise_annotations])

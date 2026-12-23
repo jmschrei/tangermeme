@@ -17,6 +17,7 @@ from .utils import one_hot_encode
 
 from .ersatz import substitute
 from .predict import predict
+from .results import _map_outputs
 from .results import PerturbationResult, PerturbationAnnotationsResult
 
 
@@ -215,13 +216,7 @@ def marginalize_annotations(
 		y_befores.append(y_before)
 		y_afters.append(y_after)
 
-	if isinstance(y_afters[0], torch.Tensor):
-		y_befores = torch.stack(y_befores)
-		y_afters = torch.stack(y_afters)
-	else:
-		y_befores = [torch.stack([x[i] for x in y_befores]) for i in range(len(
-			y_befores[0]))]
-		y_afters = [torch.stack([x[i] for x in y_afters]) for i in range(len(
-			y_afters[0]))]
+	y_befores = _map_outputs(lambda *y: torch.stack(y), *y_befores)
+	y_afters = _map_outputs(lambda *y: torch.stack(y), *y_afters)
 
 	return PerturbationAnnotationsResult(y_befores=y_befores, y_afters=y_afters)

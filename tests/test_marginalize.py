@@ -792,6 +792,26 @@ def test_marginalize_func_saturation_mutagenesis(X, device):
 		  -0.0000,  0.0097, -0.0000]]], 4)
 
 
+def test_marginalize_annotations_raw_saturation_mutagenesis_multihead(X,
+	device):
+	# The reference and the edited predictions, each with one entry per output
+	# of the model.
+	torch.manual_seed(0)
+	model = ConvDense()
+	kwargs = dict(func=saturation_mutagenesis, raw_outputs=True, device=device,
+		additional_func_kwargs={"start": 48, "end": 51})
+
+	y = marginalize_annotations(model, X, X[:2], torch.tensor([[0, 10, 18],
+		[3, 40, 46], [5, 60, 70]]), **kwargs)
+	y_one = marginalize(model, X[:2], X[3:4, :, 40:46], **kwargs)
+
+	for ys, ys_one in zip(y, y_one):
+		for i in range(2):
+			for j in range(2):
+				assert len(ys[i][j]) == 3
+				assert torch.equal(ys[i][j][1], ys_one[i][j])
+
+
 def test_marginalize_annotations_empty(X, device):
 	torch.manual_seed(0)
 	model = FlattenDense()

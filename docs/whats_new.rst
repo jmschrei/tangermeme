@@ -15,6 +15,82 @@ io
 	- ``extract_loci`` takes ``signal_dtype`` and ``in_signal_dtype``, the dtypes the signals and in_signals are returned in. Read counts held as ``numpy.uint16`` take half the memory of float32, exactly up to 65,535. bigWigs, and a figwig file whose tracks float32 holds exactly, are read by figwig straight into the dtype; other signals are read a group of loci at a time, so the float32 values of every locus are not held at once. A value outside the dtype's range is capped to it and one inside that the dtype does not hold is rounded to the nearest value it holds, with a ``TangermemeWarning`` giving how many of each. ``min_counts`` and ``max_counts`` are measured on the values as read. The default, float32, returns the values as before.
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
+	- ``read_vcf`` treats only lines that start with ``#`` as comments. It cut a row at any ``#``, so a variant with the ID ``rs#3`` lost its REF and ALT, and an INFO field holding a ``#`` lost the rest of its text, without a warning. VCFs without genotypes, which have eight columns, are read, with FORMAT as NaN in every row, where they raised a ``ParserError``, and ``.vcf.bgz`` files are read as gzip. Other files give the same DataFrame as before.
+
+deep_lift_shap and pisa
+-----------------------
+
+	- ``pisa`` casts ``X``, ``references`` and ``args`` to the dtype of the model's parameters, as ``deep_lift_shap`` does. An int8 ``X`` or ``references`` raised ``only Tensors of floating point dtype can require gradients``, and float32 inputs to a float64 model raised a dtype mismatch.
+	- ``pisa`` raises the relative convergence warning that ``deep_lift_shap`` raises, once per example, when the mean convergence delta exceeds 1% of the mean absolute output difference. Without it, an operation with no DeepLIFT rule went unreported in a model whose outputs are small.
+	- ``deep_lift_shap`` and ``pisa`` can be called under ``torch.no_grad()``, where they raised an error.
+	- ``pisa`` is faster when a model has few outputs. It ran one more backward pass per reference, only to free the graph, and ran ``batch_size`` copies of each example-reference pair even for a model with fewer outputs. On a small convolutional model with 200 bp inputs and the default ``batch_size``, a call takes 0.07x as long with 1 output and 0.16x with 8 on one CPU thread, and 0.76x and 0.86x on an H200. On a CUDA device the smaller batch can change an attribution within the kernels' rounding error.
+
+ablate, marginalize and space
+-----------------------------
+
+	- ``ablate_annotations`` takes ``args`` with a row for each example in ``X`` and gives each annotation the row of its example. It passed every row with a single example, which raised a ``ValueError`` when ``X`` had more than one.
+	- ``ablate``, ``ablate_annotations``, ``marginalize_annotations`` and ``space`` take a ``func`` that returns an entry per model output inside each of its own outputs, such as ``saturation_mutagenesis`` with ``raw_outputs=True`` on a model with several outputs, which raised an ``AttributeError`` or a ``TypeError``.
+
+saturation_mutagenesis
+----------------------
+
+	- The predictions for the original sequences are made ``batch_size`` at a time, as those for the edited ones are. They were always made 32 at a time, so lowering ``batch_size`` did not lower their memory.
+
+variant_effect
+--------------
+
+	- ``substitution_effect`` raises its ``ValueError`` for duplicate substitutions when a negative index names the same position as another row, which gave the model a column with two bases.
+
+deep_lift_shap, pisa and saliency
+---------------------------------
+
+	- ``deep_lift_shap`` and ``pisa`` attach their rule to a module that already carries a backward hook of the user's own. The module was skipped and treated as linear, so the attributions through it did not sum to the change in output.
+	- A model that keeps its own list in an attribute named ``handles`` keeps it. ``deep_lift_shap`` and ``pisa`` removed the hooks in that list and deleted the attribute.
+	- ``deep_lift_shap``, ``pisa`` and ``saliency`` run on a CUDA device for a model with a ``torch.nn.LSTM``, ``torch.nn.GRU`` or ``torch.nn.RNN``, where they raised ``RuntimeError: cudnn RNN backward can only be called in training mode``. ``deep_lift_shap`` and ``pisa`` have no rule for these layers, so they treat them as linear and the attributions do not sum to the change in output.
+
+Model state
+-----------
+
+	- Every function that puts a model in eval mode for the length of a call restores the training mode of each of its modules. Only the mode of the whole model was recorded, so a frozen submodule of a model being trained, such as a batch norm in eval mode, came back in training mode and further training updated its running statistics.
+	- A model with buffers but no parameters is returned to the device it came from; it was left on ``device``.
+
+design
+------
+
+	- ``screen`` with ``y=None`` returns the sequences with the largest model output. It measured each output's distance from 9,999,999 in float32, where outputs less than about 0.5 apart have the same loss, so on a model with outputs between 0 and 0.3 it kept a sequence near the first drawn. The designs it returns change. ``loss`` and ``tol`` are not used without a ``y``, so ``max_iter`` is what ends the screen.
+	- ``screen`` keeps the first sequences drawn when losses tie, where it raised a ``RuntimeError``; returns every sequence drawn when ``max_iter`` ends it before ``n_best`` were, and waits for ``n_best`` before stopping on ``tol``, where both raised an ``IndexError``; takes a ``numpy.random.RandomState`` for more than one iteration, where it raised a ``TypeError``; and takes models whose output has more than two axes, where it raised a ``ValueError``.
+
+design
+------
+
+	- An ``N`` in a motif keeps the base already at its position in ``greedy_substitution``, ``beam_substitution`` and ``greedy_marginalize``, as in ``ersatz.substitute``. The first two scored each placement with the ``N`` positions blanked out and then applied the motif with the original bases kept, so the placement chosen was often not the best one; ``greedy_marginalize`` erased the bases of earlier motifs under an ``N`` from the construct it returned. Designs from motifs that contain an ``N`` change.
+	- ``greedy_marginalize`` encodes the motifs it has already chosen with ``alphabet``. From the second round on it encoded them as ACGT, so any other alphabet built on the wrong bases.
+	- ``greedy_marginalize`` does not try positions where a motif would run past either end of the sequence, which raised a ``ValueError``.
+	- ``greedy_substitution`` and ``beam_substitution`` take ``args``, tensors with a first dimension of 1 that are used for every candidate, where any ``args`` raised a ``ValueError``.
+	- ``greedy_substitution`` and ``beam_substitution`` skip a motif that ``input_mask`` leaves no start for, where they raised a ``ValueError``.
+	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
+
+match
+-----
+
+	- ``extract_matching_loci`` keeps loci whose fraction of unknown characters equals ``max_n_perc``, as it keeps background regions, so ``max_n_perc=0`` returns matches for loci without unknown characters rather than an empty DataFrame.
+	- ``extract_matching_loci`` gives a ``TangermemeWarning`` with both numbers when there are fewer background regions than loci. It returned the shorter set without saying so.
+	- ``extract_matching_loci`` takes any ``gc_bin_width``. A width such as 0.035 or 0.06 raised an ``IndexError`` when a window's GC content was near 1.
+	- ``extract_matching_loci`` takes the loci and the FASTA as ``os.PathLike`` objects, and skips the track, browser and comment lines of a BED file, as ``extract_loci`` does.
+
+deep_lift_shap
+--------------
+
+	- The docstring says that float32 convolutions run in TF32 on recent NVIDIA GPUs, what that does to attributions, and how to turn it off with ``torch.backends.cudnn.allow_tf32 = False``. It gave the difference between two GPU calls as 1e-8 to 1e-5, which does not cover calls with different values of ``batch_size``. On an H200, with 8 sequences and 20 references each, the largest error against float64 is 6e-4 to 5e-3 of the largest attribution with TF32 on, for the counts heads of BPNet and ChromBPNet and for Malinois, Beluga and Sei. Turning it off lowers the error to between 2e-7 and 8e-4 and takes 1.2x (BPNet) to 5.5x (Sei) as long.
+
+annotate
+--------
+
+	- ``annotate_seqlets`` returns tensors with no rows for an empty dataframe of seqlets, which ``recursive_seqlets`` returns when nothing passes, where it raised an ``IndexError``. It raises a ``ValueError`` when ``n_nearest`` is above the number of motifs, where numba raised a ``SystemError``, and for a seqlet that is empty or not entirely within ``X``: a negative ``example_idx`` was read from the end of ``X``, and a span past either end of the sequence was cut short or matched on no characters.
+
+	- The ``annotate_seqlets`` docstring says that no threshold is applied. It said that an index of -1 is returned for a seqlet without a significant match, which has not been the case: the closest motif is returned for every seqlet, with its p-value.
+
+	- ``count_annotations`` raises a ``ValueError`` when a count does not fit in ``dtype``. Under the default, ``torch.uint8``, 300 annotations were returned as 44, which happens most easily with ``dim``. Counts that fit are unchanged. It also takes ``X`` on a CUDA device, and an ``X`` with no rows when ``shape`` is given, both of which raised a ``RuntimeError``.
 
 seqlet
 ------
