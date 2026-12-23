@@ -1394,6 +1394,27 @@ def test_local_dinucleotide_shuffle_random_state():
 	assert (X_shuf0 != X_shuf2).any()
 
 
+@pytest.mark.parametrize("n_characters", [3, 4])
+@pytest.mark.parametrize("dtype", [torch.int8, torch.float32, torch.float16])
+def test_local_dinucleotide_shuffle_bins(device, n_characters, dtype):
+	# Each bin is one dinucleotide_shuffle, seeded in the order the bins are
+	# drawn, in the dtype and on the device of the input.
+	X = random_one_hot((3, n_characters, 200), random_state=1).to(dtype)
+	X_shuf = local_dinucleotide_shuffle(X.to(device), n=2, bin_size=40,
+		min_bin_size=10, random_state=5)
+	assert X_shuf.dtype == dtype
+	assert X_shuf.device.type == device
+
+	rng = numpy.random.RandomState(5)
+	for i in range(3):
+		for j in range(2):
+			for start, end in _local_bins(rng.randint(10, 41), 200, 40, 10):
+				expected = dinucleotide_shuffle(X[i:i+1, :, start:end], n=1,
+					random_state=rng.randint(0, 2**31 - 1))
+				assert torch.equal(X_shuf[i, j, :, start:end].cpu(),
+					expected[0, 0])
+
+
 def test_local_dinucleotide_shuffle_does_not_modify_input():
 	X = random_one_hot((2, 4, 200), random_state=0)
 	X_orig = X.clone()

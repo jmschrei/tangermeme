@@ -161,6 +161,27 @@ def test_kmers_k_one(X):
 	assert_array_almost_equal(X_kmers[0], X.sum(dim=-1)[0])
 
 
+def test_kmers_k_longer_than_seqlen(X):
+	assert_raises(RuntimeError, kmers, X, X.shape[-1] + 1)
+	assert_raises(RuntimeError, kmers, PackedSequence.from_one_hot(X),
+		X.shape[-1] + 1)
+
+
+@pytest.mark.parametrize("dtype", [torch.int8, torch.float32, torch.bool])
+def test_kmers_alphabet(dtype):
+	# The column of a k-mer is the number its characters spell in base
+	# len(alphabet), the first being the least significant.
+	alphabet, sequence = 'ABCDE', 'BADCEEBADAC'
+	X = one_hot_encode(sequence, alphabet=list(alphabet)).unsqueeze(0)
+	X_kmers = kmers(X.to(dtype), k=3)
+
+	expected = collections.Counter(sum(alphabet.index(char) * 5 ** j for j,
+		char in enumerate(sequence[i:i+3])) for i in range(len(sequence) - 2))
+	assert X_kmers.shape == (1, 5 ** 3)
+	assert {i: X_kmers[0, i].item() for i in X_kmers[0].nonzero()[:, 0
+		].tolist()} == expected
+
+
 def test_kmers_batched():
 	X = torch.stack([
 		one_hot_encode('ACTACTGCAT'),
