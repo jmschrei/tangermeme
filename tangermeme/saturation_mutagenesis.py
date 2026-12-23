@@ -16,6 +16,7 @@ from tqdm import trange
 from ._compat import _autocast_supported
 from ._compat import _preserve_model_state
 from ._compat import _resolve_device
+from ._compat import _resolve_dtype
 from ._fastism import _FastISM
 from ._fastism import _Unsupported
 from .predict import predict
@@ -367,13 +368,7 @@ def _fast_path(model, X, args, start, end, batch_size, dtype, device, func):
 	if t_first * n_edits / n_first < _FAST_MIN_SECONDS:
 		return None, y_first, n_first
 
-	if dtype is None:
-		try:
-			dtype = next(model.parameters()).dtype
-		except (StopIteration, AttributeError):
-			dtype = torch.float32
-	elif isinstance(dtype, str):
-		dtype = getattr(torch, dtype)
+	dtype = _resolve_dtype(model, dtype)
 
 	use_autocast = _autocast_supported(device, dtype)
 
