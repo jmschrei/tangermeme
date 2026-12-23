@@ -660,3 +660,17 @@ def test_pairwise_annotations_unsorted_examples_and_dtypes(unique, symmetric):
 			assert int(y64[1, 0]) == 2
 			assert int(y64[0, 1]) == 0
 
+
+
+def test_annotate_seqlets_X_device(device):
+	X = random_one_hot((2, 4, 50), random_state=0).float()
+	seqlets = pandas.DataFrame({'example_idx': [0, 1], 'start': [5, 20],
+		'end': [15, 32]})
+	torch.manual_seed(0)
+	motifs = {"a": torch.rand(4, 8), "b": torch.rand(4, 9)}
+
+	idxs, p_values = annotate_seqlets(X.to(device), seqlets, motifs)
+	expected_idxs, expected_p_values = annotate_seqlets(X, seqlets, motifs)
+
+	assert_array_almost_equal(idxs, expected_idxs)
+	assert_array_almost_equal(p_values, expected_p_values)

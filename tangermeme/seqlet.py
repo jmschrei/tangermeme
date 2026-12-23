@@ -190,8 +190,7 @@ def _isotonic_thresholds(values, null_values, increasing, target_fdr,
 		sums to separate seqlets from background given the FDR threshold.
 	"""
 
-	# scikit-learn is imported here because it takes 0.4 s, and only
-	# tfmodisco_seqlets needs it.
+	# scikit-learn is slow to import, and only tfmodisco_seqlets needs it.
 	from sklearn.isotonic import IsotonicRegression
 
 	n1, n2 = len(values), len(null_values)
@@ -297,23 +296,21 @@ def tfmodisco_seqlets(
 	"""
 
 	_validate_input(X_attr, "X_attr", shape=(-1, -1))
-	X_attr = X_attr.detach().cpu()
-	if X_attr.dtype in (torch.float16, torch.bfloat16):
-		X_attr = X_attr.type(torch.float32)
+	X_attr = X_attr.detach().cpu().type(torch.float32)
 
 	if X_attr.shape[0] == 0 or X_attr.shape[1] == 0:
 		raise ValueError("tfmodisco_seqlets requires X_attr to be non-empty; "
 			"got X_attr with shape {}.".format(tuple(X_attr.shape)))
 
 	names = 'example_idx', 'start', 'end', 'attribution'
+	dtypes = dict(zip(names, ('int64', 'int64', 'int64', 'float64')))
 	suppress = int(0.5*window_size) + flank
 
 	X_sum = X_attr.unfold(-1, window_size, 1).sum(dim=-1)
 
 	# No window stands out when all of them are equal, and no null fits them.
 	if X_attr.min() == X_attr.max() or X_sum.min() == X_sum.max():
-		return pandas.DataFrame([], columns=names).astype(numpy.int64).astype(
-			{'attribution': numpy.float64})
+		return pandas.DataFrame([], columns=names).astype(dtypes)
 
 	values = X_sum.flatten()
 	if len(values) > 1000000:
@@ -380,7 +377,7 @@ def tfmodisco_seqlets(
 		seqlet = example_id, start.item(), end.item(), attr
 		seqlets_.append(seqlet)
 
-	return pandas.DataFrame(seqlets_, columns=names)
+	return pandas.DataFrame(seqlets_, columns=names).astype(dtypes)
 
 
 ###

@@ -16,6 +16,7 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 	- ``read_vcf`` treats only lines that start with ``#`` as comments. It cut a row at any ``#``, so a variant with the ID ``rs#3`` lost its REF and ALT, and an INFO field holding a ``#`` lost the rest of its text, without a warning. VCFs without genotypes, which have eight columns, are read, with FORMAT as NaN in every row, where they raised a ``ParserError``, and ``.vcf.bgz`` files are read as gzip. Other files give the same DataFrame as before.
+	- ``read_vcf`` reads quote marks as ordinary characters. A field that began with one ran on to the next quote mark, so the rows between them were lost without a warning. An ID, REF or ALT such as ``NA`` or ``null`` is kept, where it was read as a missing value.
 	- Added ``extract_variants``, which takes a VCF, or a DataFrame with its columns, and a genome and returns the window around each variant with the reference allele and with the alternate allele, along with a DataFrame of the allele each row holds. It handles substitutions, insertions, deletions, and replacements that share no first base, splits multi-allelic variants into one row for each alternate allele, and keeps the input's index. Alleles that cannot be used, such as those whose REF is not what the genome holds, are dropped with a ``TangermemeWarning`` that gives the number for each reason.
 
 variant_effect
@@ -99,6 +100,8 @@ annotate
 
 	- ``annotate_seqlets`` returns tensors with no rows for an empty dataframe of seqlets, which ``recursive_seqlets`` returns when nothing passes, where it raised an ``IndexError``. It raises a ``ValueError`` when ``n_nearest`` is above the number of motifs, where numba raised a ``SystemError``, and for a seqlet that is empty or not entirely within ``X``: a negative ``example_idx`` was read from the end of ``X``, and a span past either end of the sequence was cut short or matched on no characters.
 
+	- ``annotate_seqlets`` takes ``X`` on a CUDA device, where it raised a ``TypeError``.
+
 	- The ``annotate_seqlets`` docstring says that no threshold is applied. It said that an index of -1 is returned for a seqlet without a significant match, which has not been the case: the closest motif is returned for every seqlet, with its p-value.
 
 	- ``count_annotations`` raises a ``ValueError`` when a count does not fit in ``dtype``. Under the default, ``torch.uint8``, 300 annotations were returned as 44, which happens most easily with ``dim``. Counts that fit are unchanged. It also takes ``X`` on a CUDA device, and an ``X`` with no rows when ``shape`` is given, both of which raised a ``RuntimeError``.
@@ -113,6 +116,8 @@ seqlet
 	- ``recursive_seqlets`` raises a ``ValueError`` when ``X`` or ``X_control`` holds a NaN or infinite value. One such value in ``X`` made every p-value meaningless and returned an empty dataframe without a warning.
 
 	- Both seqlet callers take tensors on a CUDA device, tensors that require a gradient, and float16 and bfloat16 tensors, which raised errors. Neither calls numpy functions on tensors, which gave a ``DeprecationWarning`` about ``__array_wrap__`` with numpy 2.
+
+	- ``tfmodisco_seqlets`` takes float64 and integer attributions, which raised errors, and returns integer and float columns when it finds no seqlets, as it does when it finds some. They were object columns, which ``count_annotations`` cannot take.
 
 	- ``recursive_seqlets`` keeps its compiled kernels on disk, as the other numba functions do, so the first call of every process after the first takes 0.02 s where it took 4.9 s. ``import tangermeme.seqlet`` takes 1.0 s where it took 1.3 s, as scikit-learn is imported by the first call of ``tfmodisco_seqlets``. The seqlets are the same.
 
