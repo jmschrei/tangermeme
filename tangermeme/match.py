@@ -9,6 +9,9 @@ sampling of GC-matched negatives.
 
 from __future__ import annotations
 
+import os
+import warnings
+
 import numpy
 import pandas
 import pyfaidx
@@ -17,6 +20,9 @@ import figwig
 from tqdm import tqdm
 from scipy.stats import ks_2samp
 from joblib import Parallel, delayed
+
+from .io import _read_bed
+from .utils import TangermemeWarning
 
 
 def _chrom_coords_generator(chrom, chrom_size, width):
@@ -330,8 +336,8 @@ def _extract_and_filter_chrom(fasta, chrom, in_window, out_window,
 
 
 def extract_matching_loci(
-	loci: str | pandas.DataFrame,
-	fasta: str,
+	loci: str | os.PathLike | pandas.DataFrame,
+	fasta: str | os.PathLike,
 	in_window: int = 2114,
 	out_window: int = 1000,
 	max_n_perc: float = 0.1,
@@ -358,16 +364,22 @@ def extract_matching_loci(
 	This is done because the GC content of a region with many Ns in it is not
 	trustworthy.
 
+	When a GC bin has fewer background regions than loci, the rest are drawn
+	from the bins with the nearest GC content. When there are fewer background
+	regions than loci in all, every one is returned and a TangermemeWarning
+	gives both numbers.
+
 
 	Parameters
 	----------
-	loci: str or pandas dataframe
-		A filepath to a bed file, or a pandas dataframe in bed format. The
+	loci: str, os.PathLike or pandas dataframe
+		A filepath to a bed file, whose track and browser lines, and lines that
+		start with #, are skipped, or a pandas dataframe in bed format. The
 		first three columns are taken as the chrom, start, and end regardless
 		of what they are named, and the chromosome column is coerced to a
 		string so that it matches the record names used by the FASTA.
 
-	fasta: str
+	fasta: str or os.PathLike
 		The filepath to the FASTA file to extract sequences from.
 
 	in_window: int
@@ -432,9 +444,8 @@ def extract_matching_loci(
 		random_state = numpy.random.RandomState(random_state)
 
 	names = ['chrom', 'start', 'end']
-	if isinstance(loci, str):
-		loci = pandas.read_csv(loci, sep='\t', usecols=[0, 1, 2], header=None,
-			index_col=False, names=names)
+	if isinstance(loci, (str, os.PathLike)):
+		loci = _read_bed(loci, [0, 1, 2], names)
 	else:
 		loci = loci.iloc[:, [0, 1, 2]].copy()
 		loci.columns = names
@@ -449,6 +460,7 @@ def extract_matching_loci(
 	else:
 		chroms = numpy.unique(loci['chrom'])
 
+	fasta = os.fspath(fasta)
 	fa = pyfaidx.Fasta(fasta)
 	chrom_sizes = {key: len(fa[key]) for key in chroms}
 
@@ -469,10 +481,12 @@ def extract_matching_loci(
 	coords = list(_resize_coords_generator(coords, in_window))
 	loci_n = _char_perc_from_coords(fasta, coords, 'N', num_regions, buffer=False, verbose=verbose)
 	loci_gc = _char_perc_from_coords(fasta, coords, 'GC', num_regions, buffer=False, verbose=verbose)
-	loci_gc = loci_gc[loci_n < max_n_perc]
+	loci_gc = loci_gc[loci_n <= max_n_perc]
 
 	loci_gc = ((loci_gc + gc_bin_width / 2.) // gc_bin_width).astype(int)
-	loci_bin_count = numpy.zeros(int(1./gc_bin_width)+1, dtype=int)
+	n_bins = max(int(1./gc_bin_width), int((1 + gc_bin_width / 2.) //
+		gc_bin_width)) + 1
+	loci_bin_count = numpy.zeros(n_bins, dtype=int)
 	for gc_bin in loci_gc:
 		loci_bin_count[gc_bin] += 1
 
@@ -505,7 +519,7 @@ def extract_matching_loci(
 		for chrom in tqdm(chroms, disable=not verbose, desc=desc))
 
 	# Merge them into a single dictionary, keeping track of chroms
-	bg_bin_count = numpy.zeros(int(1./gc_bin_width) + 1, dtype=int)
+	bg_bin_count = numpy.zeros(n_bins, dtype=int)
 	gc_percs = {perc: [] for perc in range(len(bg_bin_count))}
 
 	for chrom, percs in zip(chroms, chrom_percs):
@@ -552,12 +566,18 @@ def extract_matching_loci(
 			if loci_bin_count[i] == 0:
 				break
 
+	n_loci, n_matched = len(loci_gc), matched_loci_bin_count.sum()
+	if n_matched < n_loci:
+		warnings.warn("Only {} matching loci were found for {} loci, since no "
+			"other background regions pass the filters.".format(n_matched,
+			n_loci), TangermemeWarning, stacklevel=2)
+
 	if verbose:
 		numpy.set_printoptions(suppress=True)
 		print("GC Bin\tBackground Count\tPeak Count\tChosen Count")
 		for i in range(n):
 			print("{:2.2f}: {:8d}\t{:8d}\t{:8d}".format(
-				numpy.arange(0, 1.01, gc_bin_width)[i],
+				i * gc_bin_width,
 				orig_bg_bin_count[i], orig_loci_bin_count[i],
 				matched_loci_bin_count[i]))
 

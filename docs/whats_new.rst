@@ -70,6 +70,14 @@ design
 	- ``greedy_substitution`` and ``beam_substitution`` skip a motif that ``input_mask`` leaves no start for, where they raised a ``ValueError``.
 	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
 
+match
+-----
+
+	- ``extract_matching_loci`` keeps loci whose fraction of unknown characters equals ``max_n_perc``, as it keeps background regions, so ``max_n_perc=0`` returns matches for loci without unknown characters rather than an empty DataFrame.
+	- ``extract_matching_loci`` gives a ``TangermemeWarning`` with both numbers when there are fewer background regions than loci. It returned the shorter set without saying so.
+	- ``extract_matching_loci`` takes any ``gc_bin_width``. A width such as 0.035 or 0.06 raised an ``IndexError`` when a window's GC content was near 1.
+	- ``extract_matching_loci`` takes the loci and the FASTA as ``os.PathLike`` objects, and skips the track, browser and comment lines of a BED file, as ``extract_loci`` does.
+
 
 Version 1.7.0
 =============

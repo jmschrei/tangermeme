@@ -79,7 +79,8 @@ extract_matching_loci(loci, fasta, in_window=2114, out_window=1000, max_n_perc=0
 ```
 
 `bigwig` plus `signal_beta` keeps only regions whose summed signal is below
-that quantile of the loci's. 50 loci on chr22 took 0.4 s. Feed the frame to
+that quantile of the loci's. With too few background regions it returns fewer
+than it was given and gives a `TangermemeWarning`. 50 loci on chr22 took 0.4 s. Feed the frame to
 `extract_loci` for marginalization backgrounds (`references/motif-effects.md`).
 
 ## read_meme, read_vcf
