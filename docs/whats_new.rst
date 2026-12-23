@@ -78,6 +78,11 @@ match
 	- ``extract_matching_loci`` takes any ``gc_bin_width``. A width such as 0.035 or 0.06 raised an ``IndexError`` when a window's GC content was near 1.
 	- ``extract_matching_loci`` takes the loci and the FASTA as ``os.PathLike`` objects, and skips the track, browser and comment lines of a BED file, as ``extract_loci`` does.
 
+deep_lift_shap
+--------------
+
+	- The docstring says that float32 convolutions run in TF32 on recent NVIDIA GPUs, what that does to attributions, and how to turn it off with ``torch.backends.cudnn.allow_tf32 = False``. It gave the difference between two GPU calls as 1e-8 to 1e-5, which does not cover calls with different values of ``batch_size``. On an H200, with 8 sequences and 20 references each, the largest error against float64 is 6e-4 to 5e-3 of the largest attribution with TF32 on, for the counts heads of BPNet and ChromBPNet and for Malinois, Beluga and Sei. Turning it off lowers the error to between 2e-7 and 8e-4 and takes 1.2x (BPNet) to 5.5x (Sei) as long.
+
 
 Version 1.7.0
 =============

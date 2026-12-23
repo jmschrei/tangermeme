@@ -520,6 +520,15 @@ def deep_lift_shap(
 	n_targets)` tensor, e.g., by slicing the output or summing along a
 	relevant axis.
 
+	NOTE: on recent NVIDIA GPUs, PyTorch lets float32 convolutions run in TF32,
+	which keeps about three significant digits. Attributions then typically
+	differ from those in float64 by around 1e-3 of the largest attribution, and
+	by far more where a rule amplifies rounding: a max pool whose two largest
+	inputs are nearly equal can pick the other one, and a ratio of differences
+	is sensitive when its denominator is near zero. The convergence deltas may
+	not show this. Set `torch.backends.cudnn.allow_tf32 = False` before the
+	call to round at float32, which makes convolutions slower.
+
 
 	Parameters
 	----------
@@ -638,9 +647,10 @@ def deep_lift_shap(
 		drawn with seed `random_state + k`, so the references are the same on
 		every call. Must be an int (or None); `numpy.random.RandomState`
 		instances are not supported here. The seed does not fix the kernels: on
-		a GPU two calls can differ at the 1e-8 to 1e-5 level unless
-		`torch.backends.cudnn.deterministic` is set. If None, the references
-		differ on every call. Default is None.
+		a GPU, repeated calls are only sure to be identical when
+		`torch.backends.cudnn.deterministic` is set, and calls with different
+		values of `batch_size` can differ by the TF32 error described above.
+		If None, the references differ on every call. Default is None.
 
 	verbose: bool, optional
 		Whether to display a progress bar. Default is False.
