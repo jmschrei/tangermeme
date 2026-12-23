@@ -16,6 +16,14 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+match
+-----
+
+	- ``extract_matching_loci`` keeps loci whose fraction of unknown characters equals ``max_n_perc``, as it keeps background regions, so ``max_n_perc=0`` returns matches for loci without unknown characters rather than an empty DataFrame.
+	- ``extract_matching_loci`` gives a ``TangermemeWarning`` with both numbers when there are fewer background regions than loci. It returned the shorter set without saying so.
+	- ``extract_matching_loci`` takes any ``gc_bin_width``. A width such as 0.035 or 0.06 raised an ``IndexError`` when a window's GC content was near 1.
+	- ``extract_matching_loci`` takes the loci and the FASTA as ``os.PathLike`` objects, and skips the track, browser and comment lines of a BED file, as ``extract_loci`` does.
+
 
 Version 1.7.0
 =============
