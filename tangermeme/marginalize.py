@@ -9,6 +9,7 @@ from typing import Any
 import numpy
 import torch
 
+from ._annotations import _perturb_annotations
 from .utils import _for_func
 from .utils import _position_one_hot
 from .utils import _validate_input
@@ -182,6 +183,8 @@ def marginalize_annotations(
 
 	kwargs: arguments
 		Additional optional arguments to pass into the `marginalize` function.
+		When `func` is `predict`, `X0` is predicted once before substitution,
+		and on CUDA the sequences of several annotations share batches.
 
 	
 	Returns
@@ -203,25 +206,14 @@ def marginalize_annotations(
 		raise ValueError("marginalize_annotations requires at least one "
 			"annotation; got an empty annotations tensor.")
 
-	y_befores, y_afters = [], []
-
-	for idx, start, end in annotations:
+	def perturb(i, **kwargs):
+		idx, start, end = annotations[i]
 		if isinstance(X, PackedSequence):
 			seq = _position_one_hot(X, int(idx), start, end).unsqueeze(0)
 		else:
 			seq = X[idx, :, start:end].unsqueeze(0)
 
-		y_before, y_after = marginalize(model, X0, seq, **kwargs)
-		y_befores.append(y_before)
-		y_afters.append(y_after)
+		return marginalize(model, X0, seq, **kwargs)
 
-	if isinstance(y_afters[0], torch.Tensor):
-		y_befores = torch.stack(y_befores)
-		y_afters = torch.stack(y_afters)
-	else:
-		y_befores = [torch.stack([x[i] for x in y_befores]) for i in range(len(
-			y_befores[0]))]
-		y_afters = [torch.stack([x[i] for x in y_afters]) for i in range(len(
-			y_afters[0]))]
-
-	return PerturbationAnnotationsResult(y_befores=y_befores, y_afters=y_afters)
+	# Every annotation is substituted into the same sequences.
+	return _perturb_annotations(perturb, model, [0] * len(annotations), kwargs)

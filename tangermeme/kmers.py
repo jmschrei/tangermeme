@@ -55,11 +55,13 @@ def kmers(
 	-------
 	X_kmers: torch.Tensor, shape=(-1, n_kmers)
 		A featurization where each row is an example from the original set of
-		sequences and each column is a k-mer that could be in the sequence.
+		sequences and each column is a k-mer that could be in the sequence, on
+		the device of `X`. The counts are made on the CPU.
 	"""
 
+	device = X.device
 	if scores is not None:
-		scores = scores.unsqueeze(1).type(torch.float32)
+		scores = scores.cpu().unsqueeze(1).type(torch.float32)
 		ws = torch.ones(1, 1, k, dtype=torch.float32)
 		scores = torch.nn.functional.conv1d(scores, ws)[:, 0]
 
@@ -88,9 +90,10 @@ def kmers(
 
 	n = X.shape[1]
 
-	X = X.type(torch.int32)
+	# Torch has no integer convolution on CUDA.
+	X = X.cpu().type(torch.int32)
 	w = torch.arange(n).repeat(k, 1).T * n ** torch.arange(k)
-	w = w[None, :, :].type(torch.int32).to(X.device)
+	w = w[None, :, :].type(torch.int32)
 	idxs = torch.nn.functional.conv1d(X, w).type(torch.int64)[:, 0]
 
 	if scores is None:
@@ -98,7 +101,7 @@ def kmers(
 
 	X_kmers = torch.zeros((idxs.shape[0], n**k))
 	X_kmers.scatter_add_(1, idxs, scores)
-	return X_kmers
+	return X_kmers.to(device)
 
 
 @njit(parallel=True)
@@ -187,8 +190,8 @@ def _fast_extract_gkmers(X, min_k, max_k, max_gap, max_len, max_entries):
 
 		idxs = np.argsort(-np.abs(scores_), kind='mergesort')[:max_entries]
 
-		keys[xi] = keys_[idxs]
-		scores[xi] = scores_[idxs]
+		keys[xi, :len(idxs)] = keys_[idxs]
+		scores[xi, :len(idxs)] = scores_[idxs]
 
 	return keys, scores
 
@@ -261,9 +264,11 @@ def gapped_kmers(
 	if isinstance(X, PackedSequence):
 		X = X.to_one_hot()
 
-	X_idxs = X.argmax(axis=1)
+	X_idxs = X.argmax(axis=1).cpu()
 	if scores is None:
 		scores = torch.ones_like(X_idxs)
+
+	scores = scores.cpu()
 
 	if max_pos is None:
 		max_pos = X.shape[-1]
@@ -284,8 +289,10 @@ def gapped_kmers(
 			max_k=max_k, max_gap=max_gap, max_len=max_len,
 			max_entries=max_gkmers)
 	
-	row_idxs = numpy.repeat(range(gkmers.shape[0]), gkmers.shape[1])
-	csr_mat = scipy.sparse.csr_matrix((gkmer_scores.flatten(), 
-		(row_idxs, gkmers.flatten())), shape=(len(gkmers), 5**max_len))
+	# A sequence with fewer than max_gkmers gapped k-mers leaves the rest of its
+	# row 0, which is the key of no gapped k-mer.
+	row_idxs, col_idxs = numpy.nonzero(gkmers)
+	csr_mat = scipy.sparse.csr_matrix((gkmer_scores[row_idxs, col_idxs],
+		(row_idxs, gkmers[row_idxs, col_idxs])), shape=(len(gkmers), 5**max_len))
 
 	return csr_mat

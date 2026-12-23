@@ -1038,6 +1038,31 @@ def test_ablate_annotations_kwargs(X, device):
 		y_afters2, 4)
 
 
+def test_ablate_annotations_args(X, alpha, beta, device):
+	# Each annotation uses the args of its own example.
+	torch.manual_seed(0)
+	model = FlattenDense()
+	annotations = torch.tensor([[0, 10, 20], [3, 40, 50], [3, 60, 80]])
+
+	y_befores, y_afters = ablate_annotations(model, X, annotations,
+		args=(alpha, beta), random_state=0, n=3, device=device)
+
+	for i, (idx, start, end) in enumerate(annotations):
+		yb, ya = ablate(model, X[idx:idx+1], start=int(start), end=int(end),
+			args=(alpha[idx:idx+1], beta[idx:idx+1]), random_state=0, n=3,
+			device=device)
+		assert_array_almost_equal(y_befores[i], yb, 4)
+		assert_array_almost_equal(y_afters[i], ya, 4)
+
+	# An arg of one row is used for every annotation.
+	y_one = ablate_annotations(model, X, annotations, args=(alpha[:1],),
+		random_state=0, n=3, device=device)
+	y_all = ablate_annotations(model, X, annotations,
+		args=(alpha[:1].expand(64, 1),), random_state=0, n=3, device=device)
+	assert torch.equal(y_one.y_befores, y_all.y_befores)
+	assert torch.equal(y_one.y_afters, y_all.y_afters)
+
+
 def test_ablate_annotations_func(X, device):
 	torch.manual_seed(0)
 	model = FlattenDense(n_outputs=1)
@@ -1108,6 +1133,31 @@ def test_ablate_func_saturation_mutagenesis(X, device):
 		    0.0000, -0.0244, -0.0000],
 		  [ 0.0000, -0.0000,  0.0000, -0.0000,  0.0000, -0.0029,  0.0000,
 		   -0.0000,  0.0000, -0.0011]]]], 4)
+
+
+def test_ablate_func_raw_saturation_mutagenesis_multihead(X, device):
+	# The reference and the edited predictions, each with one entry per output
+	# of the model.
+	torch.manual_seed(0)
+	model = ConvDense()
+	kwargs = dict(func=saturation_mutagenesis, raw_outputs=True, n=2,
+		random_state=0, device=device,
+		additional_func_kwargs={"start": 48, "end": 51})
+
+	y_before, y_after = ablate(model, X[:2], 45, 55, **kwargs)
+
+	assert [[y.shape for y in ys] for ys in y_before] == [
+		[(2, 12, 98), (2, 3)], [(2, 4, 3, 12, 98), (2, 4, 3, 3)]]
+	assert [[y.shape for y in ys] for ys in y_after] == [
+		[(2, 2, 12, 98), (2, 2, 3)], [(2, 2, 4, 3, 12, 98), (2, 2, 4, 3, 3)]]
+
+	y_befores, y_afters = ablate_annotations(model, X[:2],
+		torch.tensor([[1, 45, 55], [0, 45, 55]]), **kwargs)
+	for i in range(2):
+		for j in range(2):
+			assert_array_almost_equal(y_befores[i][j][1, 0], y_before[i][j][0],
+				4)
+			assert y_afters[i][j].shape == (2, 1, *y_after[i][j].shape[1:])
 
 
 def test_ablate_rejects_args_device_mismatch():

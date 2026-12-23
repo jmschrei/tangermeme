@@ -615,6 +615,18 @@ def test_saturation_mutagenesis_batch_size_invariance(X0, device):
 	assert_array_almost_equal(a1, a_big, 4)
 
 
+def test_saturation_mutagenesis_reference_batch_size(X0, device):
+	# The reference predictions are batched as the edited ones are.
+	torch.manual_seed(0)
+	model = FlattenDense(n_outputs=1)
+	sizes = []
+	model.register_forward_hook(lambda module, X, y: sizes.append(len(y)))
+
+	X = random_one_hot((9, 4, 100), random_state=0)
+	saturation_mutagenesis(model, X, end=3, batch_size=2, device=device)
+	assert max(sizes) == 2
+
+
 def test_saturation_mutagenesis_length_one(device):
 	torch.manual_seed(0)
 	X = random_one_hot((2, 4, 1), random_state=0).float()
@@ -762,7 +774,13 @@ def _assert_close(a, b, rtol=1e-4, atol=1e-5):
 
 
 @pytest.mark.parametrize("name", FAST_MODELS)
-def test_saturation_mutagenesis_fast_matches(X0, device, force_fast, name):
+def test_saturation_mutagenesis_fast_matches(X0, device, force_fast, name,
+	request):
+	# The two paths batch its convolutions differently, and TF32 rounding
+	# alone exceeds the tolerance.
+	if name == "InceptionConv":
+		request.getfixturevalue("no_tf32")
+
 	torch.manual_seed(0)
 	model = FAST_MODELS[name]()
 

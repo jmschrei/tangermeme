@@ -91,7 +91,8 @@ def insert(
 		sequences.
 
 	start: int or None, optional
-		The starting position of where to insert the motif. If None,
+		The starting position of where to insert the motif, from 0, before the
+		first character, to the length of `X`, after the last. If None,
 		insert the motif into the middle of the sequence such that the
 		middle of the motif occurs at the middle of the sequence. Default is
 		None.
@@ -121,12 +122,13 @@ def insert(
 
 	if isinstance(motif, str):
 		motif = one_hot_encode(motif, alphabet=alphabet).unsqueeze(0)
+		motif = motif.to(X.device)
 
 	_validate_input(X, "X", ohe=True, ohe_dim=1, allow_N=True)
 	_validate_input(motif, "motif", shape=(-1, X.shape[1], -1), ohe=True)
 
 	if start is not None:
-		if start < 0 or start > (X.shape[-1] - motif.shape[-1]):
+		if start < 0 or start > X.shape[-1]:
 			raise ValueError("Provided start falls off the end of the sequence")
 	else:
 		start = X.shape[-1] // 2

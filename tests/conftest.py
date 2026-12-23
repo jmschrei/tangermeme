@@ -51,3 +51,18 @@ def device(request):
 def cuda_device(request):
 	"""Like `device`, but only yields 'cuda'."""
 	return request.param
+
+
+@pytest.fixture
+def no_tf32():
+	"""Turn off TF32 convolutions, which round to about three digits.
+
+	cuDNN picks TF32 kernels at some batch shapes, so two ways of batching the
+	same computation differ by more than float32 rounding, and a max pool can
+	pick another winner. The CPU has no such kernels.
+	"""
+
+	previous = torch.backends.cudnn.allow_tf32
+	torch.backends.cudnn.allow_tf32 = False
+	yield
+	torch.backends.cudnn.allow_tf32 = previous

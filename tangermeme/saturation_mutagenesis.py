@@ -542,7 +542,8 @@ def saturation_mutagenesis(
 	"""
 
 	X = X.to_one_hot() if isinstance(X, PackedSequence) else _to_int8(X)
-	y0 = predict(model, X, args=args, func=func, dtype=dtype, device=device)
+	y0 = predict(model, X, args=args, func=func, batch_size=batch_size,
+		dtype=dtype, device=device)
 
 	if not raw_outputs and not isinstance(y0, torch.Tensor):
 		raise ValueError("raw_outputs=True is required for models that return "
