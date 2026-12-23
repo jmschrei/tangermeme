@@ -227,7 +227,7 @@ def pisa(
 
 		_probe_args = None if args is None else tuple(a[:1] for a in args)
 		n_outputs = _squeeze_output(predict(model, X[:1], args=_probe_args,
-			device=device), "pisa").shape[1]
+			dtype=dtype, device=device), "pisa").shape[1]
 		batch_size = min(batch_size, n_outputs)
 
 		# Loop over each of the examples
@@ -288,7 +288,6 @@ def pisa(
 					y = _squeeze_output(y, "pisa")
 
 					_multipliers = []
-					edge_size = n_outputs % batch_size
 
 					# Loop over all of the output positions
 					for k in range(0, n_outputs, batch_size):

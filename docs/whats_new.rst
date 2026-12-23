@@ -30,6 +30,7 @@ deep_lift_shap and pisa
 	- ``pisa`` casts ``X``, ``references`` and ``args`` to the dtype of the model's parameters, as ``deep_lift_shap`` does. An int8 ``X`` or ``references`` raised ``only Tensors of floating point dtype can require gradients``, and float32 inputs to a float64 model raised a dtype mismatch.
 	- ``pisa`` raises the relative convergence warning that ``deep_lift_shap`` raises, once per example, when the mean convergence delta exceeds 1% of the mean absolute output difference. Without it, an operation with no DeepLIFT rule went unreported in a model whose outputs are small.
 	- ``deep_lift_shap`` and ``pisa`` can be called under ``torch.no_grad()``, where they raised an error.
+	- ``pisa`` takes a model whose weights are all float64 buffers, where it raised a dtype mismatch.
 	- ``pisa`` is faster when a model has few outputs. It ran one more backward pass per reference, only to free the graph, and ran ``batch_size`` copies of each example-reference pair even for a model with fewer outputs. On a small convolutional model with 200 bp inputs and the default ``batch_size``, a call takes 0.07x as long with 1 output and 0.16x with 8 on one CPU thread, and 0.76x and 0.86x on an H200. On a CUDA device the smaller batch can change an attribution within the kernels' rounding error.
 
 ablate, marginalize and space
