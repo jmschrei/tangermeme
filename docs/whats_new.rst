@@ -54,6 +54,12 @@ Model state
 	- Every function that puts a model in eval mode for the length of a call restores the training mode of each of its modules. Only the mode of the whole model was recorded, so a frozen submodule of a model being trained, such as a batch norm in eval mode, came back in training mode and further training updated its running statistics.
 	- A model with buffers but no parameters is returned to the device it came from; it was left on ``device``.
 
+design
+------
+
+	- ``screen`` with ``y=None`` returns the sequences with the largest model output. It measured each output's distance from 9,999,999 in float32, where outputs less than about 0.5 apart have the same loss, so on a model with outputs between 0 and 0.3 it kept a sequence near the first drawn. The designs it returns change. ``loss`` and ``tol`` are not used without a ``y``, so ``max_iter`` is what ends the screen.
+	- ``screen`` keeps the first sequences drawn when losses tie, where it raised a ``RuntimeError``; returns every sequence drawn when ``max_iter`` ends it before ``n_best`` were, and waits for ``n_best`` before stopping on ``tol``, where both raised an ``IndexError``; takes a ``numpy.random.RandomState`` for more than one iteration, where it raised a ``TypeError``; and takes models whose output has more than two axes, where it raised a ``ValueError``.
+
 
 Version 1.7.0
 =============
