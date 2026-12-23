@@ -2594,6 +2594,67 @@ def test_read_vcf_gzip(tmp_path):
 		read_vcf("tests/data/test.vcf"))
 
 
+VCF_HEADER = "##fileformat=VCFv4.3\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
+
+
+def test_read_vcf_bgz(tmp_path):
+	# bgzip writes a file as several gzip members.
+	data = pathlib.Path("tests/data/test.vcf").read_bytes()
+	path = tmp_path / "test.vcf.bgz"
+	path.write_bytes(gzip.compress(data[:900]) + gzip.compress(data[900:]))
+
+	for name in path, str(path):
+		pandas.testing.assert_frame_equal(read_vcf(name),
+			read_vcf("tests/data/test.vcf"))
+
+
+def test_read_vcf_hash_in_field(tmp_path):
+	# Only a line that starts with # is a comment, also between variants.
+	path = tmp_path / "test.vcf"
+	path.write_text(VCF_HEADER + "\tFORMAT\ts1\n"
+		"chr1\t10\trs#1\tA\tC\t.\tPASS\tAC=1\tGT\t0/1\n"
+		"## a comment\n"
+		"#chr1\t11\t.\tA\tC\t.\tPASS\tAC=1\tGT\t0/1\n"
+		"chr1\t12\t.\tG\tT\t.\tPASS\tDB=x#2;AC=3\tGT\t0/1\n")
+
+	vcf = read_vcf(str(path))
+	assert vcf.values.tolist() == [
+		["chr1", 10, "rs#1", "A", "C", ".", "PASS", "AC=1", "GT"],
+		["chr1", 12, ".", "G", "T", ".", "PASS", "DB=x#2;AC=3", "GT"]]
+	assert vcf.index.tolist() == [0, 1]
+	assert vcf['POS'].dtype == numpy.int64
+
+
+@pytest.mark.parametrize("n_variants", [0, 2])
+def test_read_vcf_no_format(tmp_path, n_variants):
+	# A VCF without genotypes has eight columns, and FORMAT is NaN.
+	path = tmp_path / "test.vcf"
+	path.write_text(VCF_HEADER + "\n" + "".join(
+		"chr1\t{}\t.\tA\tC\t.\tPASS\tDB=x#2\n".format(i) for i in
+		range(n_variants)))
+
+	vcf = read_vcf(str(path))
+	reference = read_vcf("tests/data/test.vcf")
+	assert vcf.dtypes.equals(reference.dtypes)
+	assert vcf['POS'].tolist() == list(range(n_variants))
+	assert vcf['INFO'].tolist() == ["DB=x#2"] * n_variants
+	assert vcf['FORMAT'].isna().all()
+
+
+@pytest.mark.parametrize("n_header", [1, 1023, 1024, 1025, 3000])
+def test_read_vcf_header_lengths(tmp_path, n_header):
+	path = tmp_path / "test.vcf"
+	path.write_text("##contig=<ID=1>\n" * n_header + VCF_HEADER +
+		"\nchr1\t10\t.\tA\tC\t.\tPASS\tAC=1\n")
+	assert read_vcf(str(path))['POS'].tolist() == [10]
+
+
+def test_read_vcf_too_few_columns(tmp_path):
+	path = tmp_path / "test.vcf"
+	path.write_text("##fileformat=VCFv4.3\nchr1\t10\t.\tA\tC\n")
+	assert_raises(pandas.errors.ParserError, read_vcf, str(path))
+
+
 ###
 
 
