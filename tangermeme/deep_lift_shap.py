@@ -111,6 +111,14 @@ def hypothetical_attributions(
 	return (projected_contribs,)
 
 
+def _rule(module):
+	"""The rule for a module: the one registered for its type or, for a
+	subclass, for its closest registered parent. None if there is none."""
+
+	ops = getattr(module, "_NON_LINEAR_OPS", None) or {}
+	return next((ops[t] for t in type(module).__mro__ if t in ops), None)
+
+
 def _register_hooks(module): 
 	# `model.apply` visits a module once per parent that holds it.
 	if "_dls_handles" in module.__dict__:
@@ -178,8 +186,7 @@ def _f_hook(module, inputs, outputs):
 	idx = module._fwd_counter
 	module._fwd_counter += 1
 
-	ops = getattr(module, "_NON_LINEAR_OPS", None) or {}
-	reads = getattr(ops.get(type(module)), "_reads", _READS_BOTH)
+	reads = getattr(_rule(module), "_reads", _READS_BOTH)
 
 	if "input" in reads:
 		cache["input"] = inputs[0].detach().clone()
@@ -208,8 +215,7 @@ def _b_hook(module, grad_input, grad_output):
 	for name, value in cache.items():
 		setattr(module, name, value)
 
-	multipliers = module._NON_LINEAR_OPS[type(module)](module, grad_input, 
-		grad_output)
+	multipliers = _rule(module)(module, grad_input, grad_output)
 
 	for name in cache:
 		delattr(module, name)

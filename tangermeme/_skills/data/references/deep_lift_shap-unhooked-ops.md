@@ -3,7 +3,8 @@
 A rule is registered per module type. Covered: the elementwise activations
 (`ReLU`, `ReLU6`, `LeakyReLU`, `RReLU`, `PReLU`, `ELU`, `CELU`, `SELU`,
 `GELU`, `SiLU`, `Mish`, `Sigmoid`, `LogSigmoid`, `Tanh`, `Softplus`,
-`Softshrink`), `MaxPool1d`, `MaxPool2d`, and the coupling ops `Softmax`
+`Softshrink`, `Hardshrink`, `Tanhshrink`, `Hardtanh`, `Hardsigmoid`,
+`Hardswish`, `Softsign`, `Threshold`), `MaxPool1d`, `MaxPool2d`, and the coupling ops `Softmax`
 and `LogSoftmax` (any non-batch axis), `LayerNorm`, `RMSNorm`, `GLU` and
 `tangermeme.deep_lift_shap.BilinearOp`. `Conv*`, `Linear`, `BatchNorm*`,
 `Embedding`, `AvgPool*`, adds, concatenations, reshapes and `masked_fill`
@@ -90,9 +91,9 @@ X_attr = deep_lift_shap(model, X, additional_nonlinear_ops={MyActivation: _nonli
 match; a module that also reduces raises a shape error. Split it: the
 elementwise part in its own module, registered, and the reduction in the
 parent. The same dict overrides a built-in rule on a key collision. A
-subclass of a registered type (`class MyReLU(torch.nn.ReLU)`) raises
-`KeyError` in the backward hook, because hooks are installed by `isinstance`
-and dispatched by exact type; register the subclass here.
+subclass of a registered type (`class MyReLU(torch.nn.ReLU)`) takes the rule
+of its closest registered parent; register the subclass here when its
+`forward` computes something that rule does not fit.
 
 ## Route 2: `integrated_gradients_op` for a module with no closed form
 

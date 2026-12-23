@@ -2185,10 +2185,6 @@ def test_deep_lift_shap_custom_bilinear_matches_builtin(X, references, device):
 	assert_array_almost_equal(X_attr0, X_attr1, 4)
 
 
-@pytest.mark.xfail(strict=True, raises=KeyError, reason="hooks are registered "
-	"by isinstance but dispatched by exact type, so subclassing any registered "
-	"op raises KeyError in _b_hook. Pre-existing on main for every op, not "
-	"introduced by these rules.")
 def test_deep_lift_shap_subclassed_op(X, references, device):
 	"""A subclass of a registered op should inherit its rule."""
 
@@ -4236,3 +4232,67 @@ def test_deep_lift_shap_relative_convergence_warning():
 			warning_threshold=1e-3)
 
 	assert not any(issubclass(c.category, RuntimeWarning) for c in caught)
+
+
+@pytest.mark.parametrize("activation", [torch.nn.Hardswish(),
+	torch.nn.Softsign(), torch.nn.Hardtanh(-0.3, 0.4),
+	torch.nn.Threshold(0.1, -0.2), torch.nn.Hardshrink(0.2),
+	torch.nn.Tanhshrink(), torch.nn.Hardsigmoid()],
+	ids=lambda activation: type(activation).__name__)
+def test_deep_lift_shap_elementwise_rules(X, references, activation, device):
+	"""The attributions for each elementwise activation sum to the difference
+	in output between the sequence and its references."""
+
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 5), activation,
+		torch.nn.Flatten(), torch.nn.LazyLinear(1))
+	model(X[:1].float())
+
+	# Scaled so that the inputs reach every piece of each activation.
+	with torch.no_grad():
+		model[0].weight.mul_(5)
+
+	X_attr = deep_lift_shap(model, X, references=references, device=device,
+		warning_threshold=1e-3)
+
+	with torch.no_grad():
+		model.cpu()
+		y = model(X.float())[:, 0]
+		y_ref = torch.stack([model(r.float())[:, 0].mean()
+			for r in references])
+
+	assert (y - y_ref).abs().max() > 1e-3
+	assert_array_almost_equal(X_attr.sum(dim=(1, 2)).cpu(), y - y_ref, 4)
+
+
+def test_deep_lift_shap_subclass_matches_parent(X, references, device):
+	"""A subclass takes the rule of its closest registered parent, and a rule
+	registered for the subclass itself comes first."""
+
+	class Clipped(torch.nn.ReLU6):
+		pass
+
+	class ClippedAgain(Clipped):
+		pass
+
+	def _build(activation):
+		torch.manual_seed(0)
+		model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 5), activation,
+			torch.nn.Flatten(), torch.nn.LazyLinear(1))
+		model(X[:1].float())
+		return model
+
+	kwargs = dict(references=references, device=device)
+	expected = deep_lift_shap(_build(torch.nn.ReLU6()), X, **kwargs)
+	assert torch.equal(deep_lift_shap(_build(ClippedAgain()), X, **kwargs),
+		expected)
+
+	calls = []
+	def _rule(module, grad_input, grad_output):
+		calls.append(type(module))
+		return _nonlinear(module, grad_input, grad_output)
+
+	X_attr = deep_lift_shap(_build(ClippedAgain()), X,
+		additional_nonlinear_ops={Clipped: _rule}, **kwargs)
+	assert torch.equal(X_attr, expected)
+	assert set(calls) == {ClippedAgain}

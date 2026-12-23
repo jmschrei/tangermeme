@@ -769,8 +769,7 @@ class CustomGate(torch.nn.Module):
 	It satisfies the contract `_bilinear` relies on -- an `equation` attribute
 	and the two operands cached on the module -- without subclassing
 	BilinearOp, so it only attributes correctly when handed to
-	`additional_nonlinear_ops`. Subclassing would not work: hooks are
-	registered by `isinstance` but dispatched by exact `type`.
+	`additional_nonlinear_ops`. A subclass would take the rule of BilinearOp.
 	"""
 
 	def __init__(self):

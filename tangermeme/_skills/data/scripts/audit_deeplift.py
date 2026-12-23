@@ -44,6 +44,9 @@ RULED = {
 	torch.nn.Softplus, torch.nn.Softshrink, torch.nn.LogSigmoid,
 	torch.nn.PReLU, torch.nn.MaxPool1d, torch.nn.MaxPool2d, torch.nn.Softmax,
 	torch.nn.LogSoftmax, torch.nn.LayerNorm, torch.nn.RMSNorm, BilinearOp,
+	torch.nn.Hardtanh, torch.nn.Hardsigmoid, torch.nn.Hardswish,
+	torch.nn.Hardshrink, torch.nn.Tanhshrink, torch.nn.Softsign,
+	torch.nn.Threshold,
 }
 
 LINEAR = {
@@ -79,7 +82,8 @@ def audit(model, X, extra_rules=()):
 	class _Trace(torch.overrides.TorchFunctionMode):
 		def __torch_function__(self, func, types, args=(), kwargs=None):
 			name = getattr(func, "__name__", "?")
-			if name not in LINEAR and stack and type(stack[-1]) not in ruled:
+			if name not in LINEAR and stack and not (
+				ruled & set(type(stack[-1]).__mro__)):
 				found.add((type(stack[-1]).__name__, name))
 			return func(*args, **(kwargs or {}))
 
