@@ -24,6 +24,7 @@ design
 	- ``greedy_marginalize`` does not try positions where a motif would run past either end of the sequence, which raised a ``ValueError``.
 	- ``greedy_substitution`` and ``beam_substitution`` take ``args``, tensors with a first dimension of 1 that are used for every candidate, where any ``args`` raised a ``ValueError``.
 	- ``greedy_substitution`` and ``beam_substitution`` skip a motif that ``input_mask`` leaves no start for, where they raised a ``ValueError``.
+	- ``greedy_marginalize`` keeps the model on the device between rounds and, on CUDA, puts the sequences of several candidates in one batch. Each candidate was a call to ``predict`` of its own, which moved a model on the CPU to the GPU and back. Outputs on the CPU are unchanged; on CUDA they can differ in the last digits.
 	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
 
 
