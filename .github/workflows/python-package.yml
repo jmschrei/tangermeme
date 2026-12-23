@@ -33,5 +33,15 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra dev --python ${{ matrix.python-version }}
 
+      # figwig's compiled kernels alone: numba checks only the file a kernel is
+      # in, so one of tangermeme's could outlive a change to a kernel it calls.
+      - name: Cache figwig's compiled kernels
+        uses: actions/cache@v4
+        with:
+          path: .numba_cache/figwig_*
+          key: numba-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('uv.lock') }}
+
       - name: Test with pytest
+        env:
+          NUMBA_CACHE_DIR: ${{ github.workspace }}/.numba_cache
         run: uv run --python ${{ matrix.python-version }} pytest -m "not cmd"
