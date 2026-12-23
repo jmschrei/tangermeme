@@ -674,3 +674,19 @@ def test_annotate_seqlets_X_device(device):
 
 	assert_array_almost_equal(idxs, expected_idxs)
 	assert_array_almost_equal(p_values, expected_p_values)
+
+
+@pytest.mark.parametrize("dtype", [torch.int64, torch.float16])
+def test_pairwise_annotations_empty(dtype):
+	"""No annotations give a matrix of zeros when `shape` says how large it
+	is, as `count_annotations` does, and an error that says so otherwise."""
+
+	X = torch.zeros((0, 2), dtype=torch.int64)
+
+	y = pairwise_annotations(X, shape=3, dtype=dtype)
+	assert y.shape == (3, 3)
+	assert y.dtype == dtype
+	assert (y == 0).all()
+
+	with pytest.raises(ValueError, match="at least one annotation"):
+		pairwise_annotations(X)

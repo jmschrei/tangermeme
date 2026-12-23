@@ -301,6 +301,11 @@ def tfmodisco_seqlets(
 		raise ValueError("tfmodisco_seqlets requires X_attr to be non-empty; "
 			"got X_attr with shape {}.".format(tuple(X_attr.shape)))
 
+	if X_attr.shape[1] < window_size:
+		raise ValueError("tfmodisco_seqlets requires sequences at least as "
+			"long as window_size, {}; got X_attr with shape {}.".format(
+			window_size, tuple(X_attr.shape)))
+
 	names = 'example_idx', 'start', 'end', 'attribution'
 	dtypes = dict(zip(names, ('int64', 'int64', 'int64', 'float64')))
 	suppress = int(0.5*window_size) + flank
