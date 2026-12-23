@@ -13,6 +13,7 @@ import ctypes
 import warnings
 import itertools
 
+from typing import NamedTuple
 from concurrent.futures import ThreadPoolExecutor
 
 import numba
@@ -2050,3 +2051,252 @@ def read_vcf(filename: str) -> pandas.DataFrame:
 			dtype=vcf['INFO'].dtype)
 
 	return vcf
+
+
+class ExtractVariantsResult(NamedTuple):
+	"""Return type of `extract_variants`. Row i of each field is the same
+	allele, so the three can be indexed together."""
+
+	X_ref: torch.Tensor
+	X_alt: torch.Tensor
+	variants: pandas.DataFrame
+
+
+def _allele_one_hot(alleles, left, alphabet, dtype):
+	"""One-hot encode alleles as one row per base, with the row and column of
+	each base in the windows whose first allele base is at `left`. A character
+	that is not in the alphabet is all zeros."""
+
+	lengths = numpy.array([len(allele) for allele in alleles], dtype=numpy.int64)
+	rows = numpy.repeat(numpy.arange(len(alleles)), lengths)
+	firsts = numpy.repeat(numpy.cumsum(lengths) - lengths, lengths)
+	cols = left + numpy.arange(len(rows)) - firsts
+
+	encoding = torch.zeros(128, len(alphabet), dtype=dtype)
+	for i, char in enumerate(alphabet):
+		encoding[ord(char), i] = 1
+
+	chars = numpy.frombuffer(''.join(alleles).encode('ascii'), dtype=numpy.uint8)
+	return (torch.from_numpy(rows), torch.from_numpy(cols),
+		encoding[torch.from_numpy(chars.astype(numpy.int64))])
+
+
+def extract_variants(
+	variants: str | os.PathLike | pandas.DataFrame,
+	sequences: str | os.PathLike | pyfaidx.Fasta | dict,
+	in_window: int = 2114,
+	alphabet: list[str] | tuple[str, ...] = ['A', 'C', 'G', 'T'],
+	ignore: list[str] = ['N'],
+	n_jobs: int = 4,
+) -> ExtractVariantsResult:
+	"""Extract the sequence around each variant with each of its two alleles.
+
+	This function takes in a set of variants, as a VCF or a DataFrame, and the
+	genome they were called on, and returns two one-hot encoded windows for each
+	alternate allele: one with the reference allele and one with the alternate
+	allele. Any function can then be applied to the two, for example
+	`predict(model, X_ref)` and `predict(model, X_alt)`, to get the effect of
+	each variant on its own.
+
+	Substitutions of any length, insertions, deletions, and replacements of
+	one sequence with another of a different length are all handled, and the
+	two alleles do not need to share a first base. The first base of REF is at
+	position `in_window // 2` of `X_ref`, and the first base of ALT is at the
+	same position of `X_alt`. Everything to the left of it is the same in both.
+	When the alleles differ in length, the sequence to the right moves, so
+	`X_alt` ends that many bases later in the genome after a deletion and
+	that many earlier after an insertion. Outputs with a value for each position
+	are therefore out of register to the right of an insertion or deletion;
+	`tangermeme.variant_effect.align_alleles` puts them back on the positions
+	of the reference.
+
+	A variant with several comma-separated alternate alleles gives one row for
+	each. An allele is dropped, and counted by reason in one TangermemeWarning,
+	when:
+
+		- (1) ALT is not a sequence of characters from `alphabet`, such as
+		  `<DEL>`, `*`, `.`, or a breakend.
+
+		- (2) its chromosome is not in `sequences`.
+
+		- (3) REF or ALT is longer than the part of the window from
+		  `in_window // 2` on, which has to hold it.
+
+		- (4) the window of either allele runs off the chromosome.
+
+		- (5) REF is not the sequence at that position, ignoring case. When
+		  this is so for most variants, they were probably called on a
+		  different genome build.
+
+
+	Parameters
+	----------
+	variants: str, os.PathLike, or pandas.DataFrame
+		Either the path to a VCF, which is read with `read_vcf`, or a DataFrame
+		with the columns CHROM, POS, REF, and ALT and any others. POS is the
+		1-based position of the first base of REF, as in a VCF.
+
+	sequences: str, os.PathLike, pyfaidx.Fasta, or dictionary
+		Either the path to a fasta file to read from, a pyfaidx.Fasta object,
+		or a dictionary where the keys are the unique set of chromosomes and
+		the values are one-hot encoded sequences of shape (len(alphabet),
+		chromosome length), as in `extract_loci`.
+
+	in_window: int, optional
+		The length of the returned sequences. Default is 2114.
+
+	alphabet : list, tuple, or str
+		A pre-defined alphabet where the ordering of the symbols is the same
+		as the index into the returned tensor, i.e., for the alphabet ['A', 'B']
+		the returned tensor will have a 1 at index 0 if the character was 'A'.
+		Default is ['A', 'C', 'G', 'T'].
+
+	ignore: list, optional
+		A list of characters in the sequences, and in REF, that are encoded as
+		all zeros. An ALT that holds one is dropped. Default is ['N'].
+
+	n_jobs: int, optional
+		The number of threads the sequences of a fasta file are read and
+		one-hot encoded with, or -1 for one per CPU. The returned values do not
+		depend on it. Default is 4.
+
+
+	Returns
+	-------
+	X_ref: torch.Tensor, shape=(n, len(alphabet), in_window)
+		The sequences with the reference allele, of dtype int8, or of the dtype
+		of the values of `sequences` when it is a dictionary. When no allele is
+		kept, n is 0.
+
+	X_alt: torch.Tensor, shape=(n, len(alphabet), in_window)
+		The sequences with the alternate allele, in the same order.
+
+	variants: pandas.DataFrame, n rows
+		The allele that each row of `X_ref` and `X_alt` holds: the columns of
+		the input, with a single allele in ALT. The index is that of the input,
+		so rows from one variant share an index, and results can be joined back
+		to the input on it.
+	"""
+
+	if not isinstance(variants, pandas.DataFrame):
+		variants = read_vcf(variants)
+
+	missing = [name for name in ('CHROM', 'POS', 'REF', 'ALT') if name not in
+		variants]
+	if len(missing) > 0:
+		raise ValueError("variants must have the columns CHROM, POS, REF, and "
+			"ALT; missing {}.".format(", ".join(missing)))
+
+	if isinstance(sequences, (str, os.PathLike)):
+		with pyfaidx.Fasta(os.fspath(sequences)) as fasta:
+			chrom_lengths = {str(key): len(fasta[key]) for key in fasta.keys()}
+		dtype = torch.int8
+	elif isinstance(sequences, pyfaidx.Fasta):
+		chrom_lengths = {str(key): len(sequences[key]) for key in
+			sequences.keys()}
+		dtype = torch.int8
+	else:
+		chrom_lengths = {str(key): value.shape[-1] for key, value in
+			sequences.items()}
+		dtype = torch.as_tensor(next(iter(sequences.values()))[:, :0]).dtype
+
+	# One row per alternate allele
+	alts = [str(alt).split(',') for alt in variants['ALT']]
+	variants = variants.iloc[numpy.repeat(numpy.arange(len(alts)),
+		[len(alt) for alt in alts])].copy()
+	variants['ALT'] = pandas.Series(list(itertools.chain(*alts)),
+		index=variants.index)
+
+	refs = numpy.array([str(ref).upper() for ref in variants['REF']],
+		dtype=object)
+	alts = numpy.array([alt.upper() for alt in variants['ALT']], dtype=object)
+	n_ref = numpy.array([len(ref) for ref in refs], dtype=numpy.int64)
+	n_alt = numpy.array([len(alt) for alt in alts], dtype=numpy.int64)
+	chroms = variants['CHROM'].astype(str).values
+	starts = variants['POS'].values.astype(numpy.int64) - 1
+
+	# After a deletion the alternate allele's window reaches further right
+	left, right = in_window // 2, in_window - in_window // 2
+	shifts = numpy.maximum(n_ref - n_alt, 0)
+	lengths = numpy.array([chrom_lengths.get(chrom, -1) for chrom in chroms],
+		dtype=numpy.int64)
+
+	is_alt = re.compile("[{}]+".format(re.escape(''.join(alphabet))))
+	is_ref = re.compile("[{}]+".format(re.escape(''.join([*alphabet,
+		*ignore]))))
+
+	# Each allele is counted under the first reason that applies to it.
+	keep = numpy.ones(len(variants), dtype=bool)
+	dropped = []
+
+	def drop(is_dropped, reason):
+		is_dropped = keep & is_dropped
+		keep[is_dropped] = False
+		if is_dropped.any():
+			dropped.append("{} {}".format(is_dropped.sum(), reason))
+
+	drop(numpy.array([is_alt.fullmatch(alt) is None for alt in alts],
+		dtype=bool), "with an ALT that is not a sequence")
+
+	absent = sorted(set(chroms[keep & (lengths == -1)]))
+	drop(lengths == -1, "on chromosomes that are not in the sequences ({}{})"
+		.format(", ".join(absent[:5]), ", ..." if len(absent) > 5 else ""))
+	drop(numpy.maximum(n_ref, n_alt) > right, "with an allele longer than the "
+		"{} positions the window has for it".format(right))
+	drop((starts < left) | (starts + right + shifts > lengths),
+		"with a window that runs off the chromosome")
+
+	def extract(idxs, starts):
+		if len(idxs) == 0:
+			return torch.zeros(0, len(alphabet), in_window, dtype=dtype)
+
+		loci = pandas.DataFrame({'chrom': chroms[idxs], 'start': starts,
+			'end': starts + 1})
+		return extract_loci(loci, sequences, in_window=in_window,
+			alphabet=alphabet, ignore=ignore, n_jobs=n_jobs)
+
+	n_checked = keep.sum()
+	is_mismatch = numpy.array([is_ref.fullmatch(ref) is None for ref in refs],
+		dtype=bool)
+	idxs = numpy.flatnonzero(keep & ~is_mismatch)
+	X_ref = extract(idxs, starts[idxs])
+	rows, cols, encoding = _allele_one_hot(refs[idxs], left, alphabet,
+		X_ref.dtype)
+	differs = (X_ref[rows, :, cols] != encoding).any(dim=1)
+	is_mismatch[idxs[rows[differs].numpy()]] = True
+
+	n_mismatch = (keep & is_mismatch).sum()
+	drop(is_mismatch, "with a REF that does not match the sequences")
+	if differs.any():
+		X_ref = X_ref[torch.from_numpy(keep[idxs])]
+		idxs = numpy.flatnonzero(keep)
+
+	if len(dropped) > 0:
+		message = "Dropped {} of {} alternate alleles: {}.".format(
+			len(keep) - len(idxs), len(keep), "; ".join(dropped))
+		if n_mismatch > n_checked / 2:
+			message += (" Most REFs do not match, so check that the variants "
+				"and the sequences are on the same genome build.")
+		warnings.warn(message, TangermemeWarning, stacklevel=2)
+
+	# The window right of the alternate allele is read where it lies in the
+	# genome, except after an insertion, where X_ref already holds all of it
+	# and reading it could need bases before the chromosome's start.
+	X_alt = extract(idxs, starts[idxs] + shifts[idxs])
+	n_ref, n_alt = n_ref[idxs], n_alt[idxs]
+
+	is_deletion = torch.from_numpy(numpy.flatnonzero(n_ref > n_alt))
+	X_alt[is_deletion, :, :left] = X_ref[is_deletion, :, :left]
+
+	inserted = pandas.DataFrame({'n_ref': n_ref, 'n_alt': n_alt})[n_alt > n_ref]
+	for (n_ref_, n_alt_), group in inserted.groupby(['n_ref', 'n_alt']):
+		rows = torch.from_numpy(group.index.to_numpy(copy=True))
+		X_alt[rows, :, left+n_alt_:] = X_ref[rows, :,
+			left+n_ref_:in_window-n_alt_+n_ref_]
+
+	rows, cols, encoding = _allele_one_hot(alts[idxs], left, alphabet,
+		X_alt.dtype)
+	X_alt[rows, :, cols] = encoding
+
+	return ExtractVariantsResult(X_ref=X_ref, X_alt=X_alt,
+		variants=variants[keep])

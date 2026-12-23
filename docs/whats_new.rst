@@ -16,6 +16,12 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 	- ``read_vcf`` treats only lines that start with ``#`` as comments. It cut a row at any ``#``, so a variant with the ID ``rs#3`` lost its REF and ALT, and an INFO field holding a ``#`` lost the rest of its text, without a warning. VCFs without genotypes, which have eight columns, are read, with FORMAT as NaN in every row, where they raised a ``ParserError``, and ``.vcf.bgz`` files are read as gzip. Other files give the same DataFrame as before.
+	- Added ``extract_variants``, which takes a VCF, or a DataFrame with its columns, and a genome and returns the window around each variant with the reference allele and with the alternate allele, along with a DataFrame of the allele each row holds. It handles substitutions, insertions, deletions, and replacements that share no first base, splits multi-allelic variants into one row for each alternate allele, and keeps the input's index. Alleles that cannot be used, such as those whose REF is not what the genome holds, are dropped with a ``TangermemeWarning`` that gives the number for each reason.
+
+variant_effect
+--------------
+
+	- Added ``align_alleles``, which puts per-position outputs for alternate alleles, such as profiles and attributions, on the positions of the reference. An insertion or deletion moves everything to its right, so comparing the outputs of the two alleles column by column shows differences far from the variant where the model predicts none.
 
 deep_lift_shap and pisa
 -----------------------
