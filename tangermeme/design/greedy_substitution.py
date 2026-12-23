@@ -15,6 +15,7 @@ from ..utils import _cast_as_tensor
 from ..utils import _torch_threads
 from ..utils import one_hot_encode
 from ..utils import PackedSequence
+from ..utils import _check_alphabet
 from ..utils import reverse_complement as rc
 
 from ..ersatz import substitute
@@ -136,8 +137,9 @@ def greedy_substitution(
 		as the index into the returned tensor, i.e., for the alphabet ['A', 'B']
 		the returned tensor will have a 1 at index 0 if the character was 'A'.
 		The motifs are one-hot encoded with it, and a character of a motif
-		that is in neither the alphabet nor N raises a ValueError. Default is
-		['A', 'C', 'G', 'T'].
+		that is in neither the alphabet nor N raises a ValueError. A
+		PackedSequence `X` must have this alphabet, where T and U are the same
+		base, or a ValueError is raised. Default is ['A', 'C', 'G', 'T'].
 
 	batch_size: int, optional
 		The number of examples to make predictions for at a time. Default is 32.
@@ -166,7 +168,9 @@ def greedy_substitution(
 			f"{X.shape[0]}. Loop over the examples, passing X[i:i+1] to each "
 			"call.")
 
+	_check_alphabet(X, alphabet)
 	packed = isinstance(X, PackedSequence)
+	packed_alphabet = X.alphabet if packed else None
 	X = X.to_one_hot() if packed else torch.clone(X)
 	y_orig = predict(model, X, args=args, batch_size=batch_size, device=device,
 		verbose=False)
@@ -257,4 +261,4 @@ def greedy_substitution(
 
 		iteration += 1
 
-	return PackedSequence.from_one_hot(X, alphabet) if packed else X
+	return PackedSequence.from_one_hot(X, packed_alphabet) if packed else X

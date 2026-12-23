@@ -202,3 +202,22 @@ def test_greedy_marginalize_batches(X_marg, cuda_device):
 
 	# To the GPU and back for the backgrounds, and once more for the search.
 	assert model.n_moves == 4
+
+
+def test_greedy_marginalize_packed_alphabet():
+	X = random_one_hot((1, 4, 30), random_state=0)
+	X = PackedSequence.from_one_hot(X, alphabet=('T', 'G', 'C', 'A'))
+	model = FlattenDense(seq_len=30)
+	y = torch.zeros(1, 3)
+
+	with pytest.raises(ValueError, match="alphabet"):
+		greedy_marginalize(model, X, y, ["ACGG"], max_iter=1, device='cpu')
+
+	X_hat = greedy_marginalize(model, X, y, ["ACGG"], max_iter=1, device='cpu',
+		alphabet=['T', 'G', 'C', 'A'])
+	assert X_hat.alphabet == ('T', 'G', 'C', 'A')
+
+	# T in a motif is the U of an RNA sequence.
+	X = PackedSequence.from_one_hot(X.to_one_hot(), alphabet="ACGU")
+	X_hat = greedy_marginalize(model, X, y, ["ACGT"], max_iter=1, device='cpu')
+	assert X_hat.alphabet == ('A', 'C', 'G', 'U')
