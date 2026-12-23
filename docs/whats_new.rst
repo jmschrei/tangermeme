@@ -16,6 +16,15 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+annotate
+--------
+
+	- ``annotate_seqlets`` returns tensors with no rows for an empty dataframe of seqlets, which ``recursive_seqlets`` returns when nothing passes, where it raised an ``IndexError``. It raises a ``ValueError`` when ``n_nearest`` is above the number of motifs, where numba raised a ``SystemError``, and for a seqlet that is empty or not entirely within ``X``: a negative ``example_idx`` was read from the end of ``X``, and a span past either end of the sequence was cut short or matched on no characters.
+
+	- The ``annotate_seqlets`` docstring says that no threshold is applied. It said that an index of -1 is returned for a seqlet without a significant match, which has not been the case: the closest motif is returned for every seqlet, with its p-value.
+
+	- ``count_annotations`` raises a ``ValueError`` when a count does not fit in ``dtype``. Under the default, ``torch.uint8``, 300 annotations were returned as 44, which happens most easily with ``dim``. Counts that fit are unchanged. It also takes ``X`` on a CUDA device, and an ``X`` with no rows when ``shape`` is given, both of which raised a ``RuntimeError``.
+
 
 Version 1.7.0
 =============
