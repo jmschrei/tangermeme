@@ -995,7 +995,7 @@ wheels = [
 [[package]]
 name = "figwig"
 version = "0.3.2"
-source = { git = "https://github.com/jmschrei/figwig.git?rev=main#231d44ece3c7195626bfc6ba3e32e227017c98ab" }
+source = { git = "https://github.com/jmschrei/figwig.git?rev=main#e8b82e6b9805cd51dc1c3e0f12b185372ad1e83b" }
 dependencies = [
     { name = "numba" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
