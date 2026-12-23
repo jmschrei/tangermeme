@@ -53,6 +53,9 @@ from .toy_models import SoftmaxModel
 from .toy_models import SumModel
 from .toy_models import FlattenDense
 from .toy_models import Conv
+from .toy_models import ConvBatchNorm
+from .toy_models import ConvRNN
+from .toy_models import BufferScore
 from .toy_models import Scatter
 from .toy_models import ConvDense
 from .toy_models import ConvAvgDense
@@ -2472,6 +2475,82 @@ def test_deep_lift_shap_preserves_model_state(X, device):
 			"_NON_LINEAR_OPS attribute leaked onto module"
 
 
+def test_deep_lift_shap_preserves_frozen_modules(X, device):
+	torch.manual_seed(0)
+	model = ConvBatchNorm().train()
+	frozen = [m for m in model.modules()
+		if isinstance(m, torch.nn.BatchNorm1d)][0].eval()
+
+	deep_lift_shap(model, X[:2], n_shuffles=2, device=device, random_state=0)
+
+	assert not frozen.training
+	assert all(m.training for m in model.modules() if m is not frozen)
+
+
+def test_deep_lift_shap_buffers_only_device(X, device):
+	model = BufferScore()
+
+	deep_lift_shap(model, X[:2], n_shuffles=2, device=device, random_state=0)
+
+	assert model.weight.device == torch.device("cpu")
+
+
+def test_deep_lift_shap_user_backward_hook(X, references, device):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 1))
+	X_attr0 = deep_lift_shap(model, X, references=references, device=device)
+
+	# A hook of the user's own must not keep the rule from being attached.
+	calls = []
+	model[1].register_full_backward_hook(lambda *args: calls.append(1))
+	X_attr1 = deep_lift_shap(model, X, references=references, device=device)
+
+	assert len(calls) > 0
+	assert len(model[1]._backward_hooks) == 1
+	assert_array_almost_equal(X_attr0, X_attr1, 6)
+
+
+def test_deep_lift_shap_preserves_user_handles(X, device):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 1))
+
+	# A common name for a list of a model's own hook handles, on a module that
+	# gets a rule and on one that does not.
+	calls = []
+	for module in model[0], model[1]:
+		module.handles = [module.register_forward_hook(
+			lambda *args: calls.append(1))]
+
+	deep_lift_shap(model, X[:2], n_shuffles=2, device=device, random_state=0)
+
+	calls.clear()
+	model.cpu()(X[:2])
+	assert len(calls) == 2
+	assert len(model[0].handles) == len(model[1].handles) == 1
+	assert len(model[1]._forward_hooks) == 1
+	assert len(model[1]._backward_hooks) == 0
+
+
+@pytest.mark.parametrize("cls", [torch.nn.LSTM, torch.nn.GRU])
+def test_deep_lift_shap_rnn(X, references, device, cls):
+	torch.manual_seed(0)
+	model = ConvRNN(cls)
+
+	# No rule covers an RNN, so the deltas are large.
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", category=RuntimeWarning)
+		X_attr = deep_lift_shap(model, X, references=references,
+			device=device)
+		X_attr_cpu = deep_lift_shap(model, X, references=references,
+			device="cpu")
+
+	assert_array_almost_equal(X_attr, X_attr_cpu, 4)
+	assert model.rnn.training
+	assert model.rnn.dropout == 0.5
+
+
 def test_deep_lift_shap_cleans_up_hooks_on_exception(X, device):
 	class Boom(torch.nn.Module):
 		def __init__(self):
@@ -2659,8 +2738,8 @@ def test_deep_lift_shap_verbose(X, device):
 
 
 # Every attribute `_clear_hooks` removes from a module.
-CLEARED_ATTRIBUTES = ["handles", "_caches", "_fwd_counter", "_bw_idx",
-	"_staged", "input", "output", "left", "right"]
+CLEARED_ATTRIBUTES = ["handles", "_dls_handles", "_caches", "_fwd_counter",
+	"_bw_idx", "_staged", "input", "output", "left", "right"]
 
 
 def test_deep_lift_shap_clears_hook_caches_on_error(X, device):

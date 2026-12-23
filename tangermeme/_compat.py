@@ -7,6 +7,7 @@ the public functions share."""
 from __future__ import annotations
 
 import contextlib
+import itertools
 from collections.abc import Iterator
 
 import torch
@@ -61,24 +62,53 @@ def _preserve_model_state(
 	device: torch.device,
 ) -> Iterator[None]:
 	"""Move a model to `device` for the duration of a `with` block, then
-	restore its original device and training mode on exit.
+	restore its original device and the training mode of each module on exit.
 	"""
 
-	try:
-		orig_device = next(model.parameters()).device
-	except StopIteration:
-		orig_device = None
+	# A model with neither parameters nor buffers has no device to restore.
+	tensor = next(itertools.chain(model.parameters(), model.buffers()), None)
+	orig_device = None if tensor is None else tensor.device
 
-	was_training = model.training
+	# Recorded for each module, since part of a model may be frozen.
+	in_training = [module for module in model.modules() if module.training]
 
 	if orig_device is None or orig_device != device:
 		model.to(device)
-	model.eval()
+	if in_training:
+		model.eval()
 
 	try:
 		yield
 	finally:
-		if was_training:
-			model.train()
+		for module in in_training:
+			module.training = True
 		if orig_device is not None and orig_device != device:
 			model.to(orig_device)
+
+
+@contextlib.contextmanager
+def _cudnn_rnn_backward(
+	model: torch.nn.Module,
+	device: torch.device,
+) -> Iterator[None]:
+	"""Allow a backward pass through the recurrent layers of an eval-mode model.
+
+	cuDNN refuses the backward pass of an RNN that ran in eval mode. The
+	recurrent layers are put in training mode with no dropout, the only
+	thing that mode changes in them, and put back on exit. Turning cuDNN off
+	would also change the kernels of the convolutions.
+	"""
+
+	rnns = []
+	if device.type == 'cuda':
+		rnns = [(module, module.training, module.dropout)
+			for module in model.modules()
+				if isinstance(module, torch.nn.RNNBase)]
+
+	try:
+		for module, _, _ in rnns:
+			module.training, module.dropout = True, 0.0
+		yield
+	finally:
+		for module, training, dropout in rnns:
+			module.training, module.dropout = training, dropout
