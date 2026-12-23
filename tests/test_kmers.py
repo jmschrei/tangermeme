@@ -185,6 +185,45 @@ def test_kmers_scores_zero(X):
 	assert X_kmers.sum() == 0
 
 
+@pytest.mark.parametrize("sequences, min_k, max_k, max_gap", [
+	(['ACGTAC'], 3, 3, 1),
+	(['AAAAAAAAAA', 'ACTACTGCAT'], 3, 4, 1),
+	(['AAAAAAAAAA'], 5, 5, 1),
+	(['ACTACTGCAT'], 1, 1, 2),
+], ids=['one', 'batch', 'one_distinct', 'none'])
+def test_gapped_kmers_fewer_than_max(sequences, min_k, max_k, max_gap):
+	# A row holds every gapped k-mer of a sequence that has fewer than
+	# max_gkmers. Without gaps they are the runs of k characters.
+	X = torch.stack([one_hot_encode(sequence) for sequence in sequences])
+	X_gkmers = gapped_kmers(X, min_k=min_k, max_k=max_k, max_gap=max_gap,
+		max_len=6, max_gkmers=50)
+
+	assert X_gkmers.shape == (len(sequences), 5 ** 6)
+	for sequence, row in zip(sequences, X_gkmers):
+		reference = collections.Counter(sum(('ACGT'.index(char) + 1) * 5 ** j
+			for j, char in enumerate(sequence[i:i+k])) for k in range(max(2,
+			min_k), max_k + 1) for i in range(len(sequence) - k + 1))
+		assert dict(zip(row.indices.tolist(), row.data.tolist())) == reference
+
+
+###
+
+
+@pytest.mark.parametrize("scored", [False, True])
+def test_kmers_device(device, scored):
+	X = random_one_hot((3, 4, 30), random_state=0)
+	scores = torch.randn(3, 30, generator=torch.Generator().manual_seed(0)) \
+		if scored else None
+	scores_ = scores.to(device) if scored else None
+
+	X_kmers = kmers(X.to(device), 3, scores=scores_)
+	assert X_kmers.device.type == device
+	assert torch.equal(X_kmers.cpu(), kmers(X, 3, scores=scores))
+
+	X_gkmers = gapped_kmers(X.to(device), scores=scores_)
+	assert (X_gkmers != gapped_kmers(X, scores=scores)).nnz == 0
+
+
 ###
 # A PackedSequence gives the counts of its one-hot encoding.
 
