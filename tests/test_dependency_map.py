@@ -445,3 +445,30 @@ def test_dependency_map_packed_start_end_args(device):
 	dmap_packed = dependency_map(model, PackedSequence.from_one_hot(X),
 		args=(alpha, beta), start=3, end=8, device=device)
 	assert torch.equal(dmap_packed, dmap)
+
+
+@pytest.mark.parametrize("func, kwargs", [(saliency, {}),
+	(deep_lift_shap, {'random_state': 0, 'n_shuffles': 3})])
+def test_dependency_map_edit_chunks(monkeypatch, func, kwargs, device):
+	"""The edited copies of a sequence are built a bounded number at a time,
+	in whole batches, with the values that building them together gives."""
+
+	torch.manual_seed(0)
+	model = ConvAvgDense()
+	X = random_one_hot((2, 4, 40), random_state=0).type(torch.float32)
+	n_rows = []
+
+	def _func(model, X, **kwargs):
+		n_rows.append(len(X))
+		return func(model, X, **kwargs)
+
+	kwargs = dict(func=_func, batch_size=8, device=device, **kwargs)
+	expected = dependency_map(model, X, **kwargs)
+	assert n_rows == [1, 120, 1, 120]
+
+	n_rows.clear()
+	monkeypatch.setattr("tangermeme.saturation_mutagenesis._MAX_EDITED_VALUES",
+		20 * 160)
+	observed = dependency_map(model, X, **kwargs)
+	assert n_rows == [1, *[16] * 7, 8] * 2
+	assert_array_almost_equal(observed.cpu(), expected.cpu(), 6)

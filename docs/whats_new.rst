@@ -24,6 +24,8 @@ io
 
 	- Added ``extract_variants``, which takes a VCF, or a DataFrame with its columns, and a genome and returns the window around each variant with the reference allele and with the alternate allele, along with a DataFrame of the allele each row holds. It handles substitutions, insertions, deletions, and replacements that share no first base, splits multi-allelic variants into one row for each alternate allele, and keeps the input's index. Alleles that cannot be used, such as those whose REF is not what the genome holds, are dropped with a ``TangermemeWarning`` that gives the number for each reason.
 
+	- ``extract_loci`` reads long exclusion lists faster: a list of 1,000,000 regions took 7.1 seconds and takes 0.6.
+
 match
 -----
 
@@ -75,6 +77,13 @@ saturation_mutagenesis
 ----------------------
 
 	- The predictions for the original sequences are made ``batch_size`` at a time, as those for the edited ones are. They were always made 32 at a time, so lowering ``batch_size`` did not lower their memory.
+
+	- The edited copies of a sequence are built a bounded number at a time, and each sequence is scored as soon as its predictions are made, unless ``raw_outputs=True``. The memory for the copies grew with the square of the length, and the predictions for every sequence were held until the end. The peak falls from 1.65 GB to 0.16 GB for one sequence of 12,000 bp, and from 1.71 GB to 0.65 GB for four of 2,114 bp with 5,000 model outputs. The values are identical.
+
+dependency_map
+--------------
+
+	- The edited copies of a sequence, and their attributions, are made a bounded number at a time. The peak falls from 4.42 GB to 0.90 GB for one sequence of 6,000 bp.
 
 ablate, marginalize and space
 -----------------------------

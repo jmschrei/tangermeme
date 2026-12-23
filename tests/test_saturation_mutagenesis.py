@@ -1098,3 +1098,36 @@ def test_saturation_mutagenesis_packed(X0, fast, kwargs, device, force_fast):
 	else:
 		assert y_packed.dtype == y.dtype
 		assert torch.equal(y_packed, y)
+
+
+@pytest.mark.parametrize("raw_outputs", [False, True])
+def test_saturation_mutagenesis_edit_chunks(monkeypatch, raw_outputs, device):
+	"""The edited copies of a sequence are built a bounded number at a time,
+	in whole batches, with the values that building them together gives."""
+
+	torch.manual_seed(0)
+	model = SmallDeepSEA()
+	X = random_one_hot((2, 4, 100), random_state=0)
+	n_rows = []
+
+	def _predict(model, X, **kwargs):
+		n_rows.append(len(X))
+		return predict(model, X, **kwargs)
+
+	monkeypatch.setattr("tangermeme.saturation_mutagenesis.predict", _predict)
+	kwargs = dict(batch_size=16, raw_outputs=raw_outputs, fast=False,
+		device=device)
+	expected = saturation_mutagenesis(model, X, **kwargs)
+	assert max(n_rows) == 300
+
+	n_rows.clear()
+	monkeypatch.setattr("tangermeme.saturation_mutagenesis._MAX_EDITED_VALUES",
+		40 * 400)
+	observed = saturation_mutagenesis(model, X, **kwargs)
+	assert max(n_rows) == 32
+	assert sum(n_rows) == 2 + 2 * 300
+
+	if raw_outputs:
+		assert torch.equal(observed.y0, expected.y0)
+		observed, expected = observed.y_hat, expected.y_hat
+	assert torch.equal(observed, expected)
