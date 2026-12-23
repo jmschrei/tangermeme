@@ -866,3 +866,43 @@ def test_plot_attributions_packed_user_func():
 	# Each logo draws one glyph of height 2 at each position.
 	for ax in axs:
 		assert ax.get_ylim() == (0.0, 2.0)
+
+
+@pytest.mark.parametrize("func", [plot_logo, interactive_logo])
+@pytest.mark.parametrize("window", [{}, {'start': 10, 'end': 40}])
+def test_logo_draws_annotations_at_window_edges(X_attr, func, window):
+	"""An annotation that starts at the first position drawn or ends at the
+	last one lies inside the window, so it is drawn. One that crosses an edge
+	is not."""
+
+	if func is interactive_logo:
+		pytest.importorskip("mpld3")
+
+	start, end = window.get('start', 0), window.get('end', 50)
+	annotations = pandas.DataFrame({
+		'name': ['first', 'middle', 'last', 'before', 'after'],
+		'start': [start, 20, end - 6, start - 1, end - 5],
+		'end': [start + 6, 28, end, start + 5, end + 1],
+		'score': [1.0, 2.0, 3.0, 4.0, 5.0]})
+
+	_, ax = plt.subplots()
+	func(X_attr, ax=ax, annotations=annotations, **window)
+
+	names = {text.get_text().split("\n")[0] for text in ax.texts}
+	assert names == {'first', 'middle', 'last'}
+
+
+def test_plot_logo_integer_scores(X_attr):
+	"""Integer scores are written as the same floats are."""
+
+	labels = []
+	for dtype in int, float:
+		annotations = pandas.DataFrame({'motif_name': ['a', 'b'],
+			'start': [5, 30], 'end': [12, 38],
+			'score': numpy.array([3, 12], dtype=dtype)})
+		_, ax = plt.subplots()
+		plot_logo(X_attr, ax=ax, annotations=annotations)
+		labels.append([text.get_text() for text in ax.texts])
+
+	assert labels[0] == labels[1]
+	assert len(labels[0]) == 2

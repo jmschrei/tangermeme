@@ -34,7 +34,6 @@ s.insert(0, 'motif_name', [names[j] for j in motif_idxs[s.index, 0].tolist()])
 plot_logo(X_attr[i], ax=ax, annotations=s, score_key='attribution', start=900, end=1200)
 ```
 
-A row is drawn only when `row.start > start` and `row.end < end`: a hit
-flush with either edge, or at position 0 with the default `start=0`, is
-dropped silently. Rows pack into tracks in `start` order, not score order;
+A row is drawn only when `row.start >= start` and `row.end <= end`: a hit
+that crosses either edge is dropped silently. Rows pack into tracks in `start` order, not score order;
 past `n_tracks` they collapse into a gray strip (`show_extra=False` hides it).

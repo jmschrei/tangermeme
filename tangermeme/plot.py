@@ -405,8 +405,8 @@ def plot_logo(
 		cmap = annot_cmap
 
 	if annotations is not None:
-		annotations_ = annotations[annotations['start'] > start]
-		annotations_ = annotations_[annotations_['end'] < end]
+		annotations_ = annotations[annotations['start'] >= start]
+		annotations_ = annotations_[annotations_['end'] <= end]
 		annotations_ = annotations_.sort_values(["start"], ascending=True)
 
 		if len(annotations_) > 0:
@@ -449,7 +449,7 @@ def plot_logo(
 				#define label text
 				text = str(motif)
 				if show_score:
-						text += ' ({:3.3})'.format(score)
+						text += ' ({:3.3})'.format(float(score))
 				text=text.replace(" ", "\n")
 
 				#plot text box in top most position...
@@ -790,8 +790,8 @@ def interactive_logo(
 	view_start, view_end = start or 0, end or (
 		X_attr.shape[-1] if isinstance(X_attr, numpy.ndarray) else X_attr.shape[-1])
 
-	annotations_ = annotations[annotations['start'] > view_start]
-	annotations_ = annotations_[annotations_['end'] < view_end]
+	annotations_ = annotations[annotations['start'] >= view_start]
+	annotations_ = annotations_[annotations_['end'] <= view_end]
 	annotations_ = annotations_.sort_values(["start"], ascending=True)
 
 	if len(annotations_) == 0:
