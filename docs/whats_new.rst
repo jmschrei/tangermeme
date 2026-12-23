@@ -16,6 +16,22 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+ablate, marginalize and space
+-----------------------------
+
+	- ``ablate_annotations`` takes ``args`` with a row for each example in ``X`` and gives each annotation the row of its example. It passed every row with a single example, which raised a ``ValueError`` when ``X`` had more than one.
+	- ``ablate``, ``ablate_annotations``, ``marginalize_annotations`` and ``space`` take a ``func`` that returns an entry per model output inside each of its own outputs, such as ``saturation_mutagenesis`` with ``raw_outputs=True`` on a model with several outputs, which raised an ``AttributeError`` or a ``TypeError``.
+
+saturation_mutagenesis
+----------------------
+
+	- The predictions for the original sequences are made ``batch_size`` at a time, as those for the edited ones are. They were always made 32 at a time, so lowering ``batch_size`` did not lower their memory.
+
+variant_effect
+--------------
+
+	- ``substitution_effect`` raises its ``ValueError`` for duplicate substitutions when a negative index names the same position as another row, which gave the model a column with two bases.
+
 
 Version 1.7.0
 =============

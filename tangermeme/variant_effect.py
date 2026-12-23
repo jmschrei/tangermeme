@@ -172,9 +172,12 @@ def substitution_effect(
 
 	# The substitutions are applied with two vectorized assignments over an
 	# example-shaped X_var, so rows that collide on the same (example,
-	# position) would each set their own 1 and leave a multi-hot column.
-	coords = substitutions[:, :2]
-	if len(torch.unique(coords, dim=0)) != len(coords):
+	# position) would each set their own 1 and leave a multi-hot column. A
+	# negative index names the same element as one counted from the start.
+	idx, pos = substitutions[:, 0].long(), substitutions[:, 1].long()
+	idx = idx + (idx < 0) * X.shape[0]
+	pos = pos + (pos < 0) * X.shape[-1]
+	if len(torch.unique(idx * 2 ** 32 + pos)) != len(idx):
 		raise ValueError("substitution_effect requires at most one "
 			"substitution per (example_idx, position); the provided "
 			"substitutions contain duplicate coordinates, which would "
