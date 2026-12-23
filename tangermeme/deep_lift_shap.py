@@ -13,6 +13,7 @@ import torch
 from tqdm import trange
 
 from ._compat import _autocast_supported, _resolve_device
+from ._compat import _resolve_dtype
 from ._compat import _cudnn_rnn_backward
 from ._compat import _preserve_model_state
 from .ersatz import dinucleotide_shuffle
@@ -681,14 +682,7 @@ def deep_lift_shap(
 	_NON_LINEAR_OPS = _build_nonlinear_ops(additional_nonlinear_ops)
 
 	device = _resolve_device(device)
-
-	if dtype is None:
-		try:
-			dtype = next(model.parameters()).dtype
-		except (StopIteration, AttributeError):
-			dtype = torch.float32
-	elif isinstance(dtype, str):
-		dtype = getattr(torch, dtype)
+	dtype = _resolve_dtype(model, dtype)
 
 	use_autocast = _autocast_supported(device, dtype)
 
