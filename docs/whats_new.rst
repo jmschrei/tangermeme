@@ -25,6 +25,8 @@ plot
 
 	- ``plot_categorical_scatter`` takes ``colors``, which raised an ``UnboundLocalError``.
 
+	- ``plot_logo`` draws the figure once to place annotations, rather than once per label and once per bar, unless the figure has a layout engine such as ``constrained`` or ``tight``. With 10 annotations on 200 bp it is 10 times faster. The plots are the same.
+
 
 Version 1.7.0
 =============
