@@ -892,3 +892,20 @@ def test_marginalize_annotations_packed(X, device):
 		PackedSequence.from_one_hot(X0), annotations, device=device)
 	assert_same(y.y_befores, y_packed.y_befores)
 	assert_same(y.y_afters, y_packed.y_afters)
+
+
+def test_marginalize_packed_alphabets():
+	X = random_one_hot((2, 4, 20), random_state=0)
+	X_packed = PackedSequence.from_one_hot(X)
+	X_tgca = PackedSequence.from_one_hot(X, alphabet=('T', 'G', 'C', 'A'))
+	model = FlattenDense(seq_len=20)
+
+	with pytest.raises(ValueError, match="alphabet"):
+		marginalize(model, X_tgca, "ACGG", device='cpu')
+
+	annotations = torch.tensor([[0, 2, 6]])
+	with pytest.raises(ValueError, match="alphabet"):
+		marginalize_annotations(model, X_packed, X_tgca, annotations,
+			device='cpu')
+
+	marginalize_annotations(model, X_tgca, X_tgca, annotations, device='cpu')

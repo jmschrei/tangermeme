@@ -13,6 +13,7 @@ import torch
 from tqdm import tqdm
 
 from .utils import _accepts_packed
+from .utils import _check_alphabet
 from .utils import _check_packable
 from .utils import _codes_of
 from .utils import _map_rows
@@ -104,7 +105,9 @@ def insert(
 		Every character of a string motif must be in the alphabet, and any
 		other character, including N, raises a ValueError. This is not
 		necessary or used if a one-hot encoded tensor is provided for the
-		motif. Default is ['A', 'C', 'G', 'T'].
+		motif. For a string motif, a PackedSequence `X` must have this
+		alphabet, where T and U are the same base, or a ValueError is raised.
+		Default is ['A', 'C', 'G', 'T'].
 
 	return_packed: bool or None, optional
 		Whether to return a PackedSequence rather than a one-hot encoding,
@@ -121,6 +124,7 @@ def insert(
 	"""
 
 	if isinstance(motif, str):
+		_check_alphabet(X, alphabet)
 		motif = one_hot_encode(motif, alphabet=alphabet).unsqueeze(0)
 		motif = motif.to(X.device)
 
@@ -206,8 +210,9 @@ def substitute(
 		the returned tensor will have a 1 at index 0 if the character was 'A'.
 		A character of a string motif that is in neither `alphabet` nor
 		`ignore` raises a ValueError. This is not necessary or used if a
-		one-hot encoded tensor is provided for the motif. Default is
-		['A', 'C', 'G', 'T'].
+		one-hot encoded tensor is provided for the motif. For a string motif, a
+		PackedSequence `X` must have this alphabet, where T and U are the same
+		base, or a ValueError is raised. Default is ['A', 'C', 'G', 'T'].
 
 	ignore: set or tuple or list, optional
 		A set of characters indicating that the original value of the sequence
@@ -230,6 +235,7 @@ def substitute(
 	"""
 
 	if isinstance(motif, str):
+		_check_alphabet(X, alphabet)
 		motif = one_hot_encode(motif, alphabet=alphabet, ignore=ignore)
 		motif = motif.unsqueeze(0)
 
@@ -324,8 +330,9 @@ def multisubstitute(
 		the returned tensor will have a 1 at index 0 if the character was 'A'.
 		A character of a string motif that is in neither `alphabet` nor
 		`ignore` raises a ValueError. This is not necessary or used if a
-		one-hot encoded tensor is provided for the motif. Default is
-		['A', 'C', 'G', 'T'].
+		one-hot encoded tensor is provided for the motif. For a string motif, a
+		PackedSequence `X` must have this alphabet, where T and U are the same
+		base, or a ValueError is raised. Default is ['A', 'C', 'G', 'T'].
 
 	ignore: set or tuple or list, optional
 		A set of characters indicating that the original value of the sequence

@@ -150,6 +150,7 @@ ersatz
 ------
 
 	- ``insert`` takes every ``start`` from 0 to the length of the sequence. It raised a ``ValueError`` for the last positions, as many as the motif is long, as if the motif replaced characters. A motif given as a string is inserted into sequences on CUDA, which raised a ``RuntimeError``.
+	- ``insert``, ``substitute``, ``multisubstitute``, ``marginalize``, ``space`` and the design functions raise a ``ValueError`` when a string motif goes into a ``PackedSequence`` whose alphabet is not ``alphabet``, as ``marginalize_annotations`` does when ``X`` and ``X0`` have different alphabets. They wrote other bases than the motif's. T and U are the same base, so motifs written with T still work on RNA, and designs from a packed RNA sequence keep its alphabet, where they were labeled ACGT.
 	- ``local_dinucleotide_shuffle`` shuffles sequences over any four-character alphabet with the kernel for packed sequences, and returns the same shuffles. Four sequences of 20,000 bp, 20 shuffles each, took 29 ms where they took 125 ms on one thread.
 
 kmers
