@@ -16,6 +16,12 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+design
+------
+
+	- ``screen`` with ``y=None`` returns the sequences with the largest model output. It measured each output's distance from 9,999,999 in float32, where outputs less than about 0.5 apart have the same loss, so on a model with outputs between 0 and 0.3 it kept a sequence near the first drawn. The designs it returns change. ``loss`` and ``tol`` are not used without a ``y``, so ``max_iter`` is what ends the screen.
+	- ``screen`` keeps the first sequences drawn when losses tie, where it raised a ``RuntimeError``; returns every sequence drawn when ``max_iter`` ends it before ``n_best`` were, and waits for ``n_best`` before stopping on ``tol``, where both raised an ``IndexError``; takes a ``numpy.random.RandomState`` for more than one iteration, where it raised a ``TypeError``; and takes models whose output has more than two axes, where it raised a ``ValueError``.
+
 
 Version 1.7.0
 =============
