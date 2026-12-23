@@ -25,6 +25,22 @@ deep_lift_shap and pisa
 	- ``deep_lift_shap`` and ``pisa`` can be called under ``torch.no_grad()``, where they raised an error.
 	- ``pisa`` is faster when a model has few outputs. It ran one more backward pass per reference, only to free the graph, and ran ``batch_size`` copies of each example-reference pair even for a model with fewer outputs. On a small convolutional model with 200 bp inputs and the default ``batch_size``, a call takes 0.07x as long with 1 output and 0.16x with 8 on one CPU thread, and 0.76x and 0.86x on an H200. On a CUDA device the smaller batch can change an attribution within the kernels' rounding error.
 
+ablate, marginalize and space
+-----------------------------
+
+	- ``ablate_annotations`` takes ``args`` with a row for each example in ``X`` and gives each annotation the row of its example. It passed every row with a single example, which raised a ``ValueError`` when ``X`` had more than one.
+	- ``ablate``, ``ablate_annotations``, ``marginalize_annotations`` and ``space`` take a ``func`` that returns an entry per model output inside each of its own outputs, such as ``saturation_mutagenesis`` with ``raw_outputs=True`` on a model with several outputs, which raised an ``AttributeError`` or a ``TypeError``.
+
+saturation_mutagenesis
+----------------------
+
+	- The predictions for the original sequences are made ``batch_size`` at a time, as those for the edited ones are. They were always made 32 at a time, so lowering ``batch_size`` did not lower their memory.
+
+variant_effect
+--------------
+
+	- ``substitution_effect`` raises its ``ValueError`` for duplicate substitutions when a negative index names the same position as another row, which gave the model a column with two bases.
+
 
 Version 1.7.0
 =============
