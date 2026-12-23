@@ -27,14 +27,15 @@ def annotate_seqlets(
 	n_nearest: int = 1,
 	n_jobs: int = 4,
 	**kwargs: Any,
-) -> tuple[pandas.DataFrame, list[str]]:
+) -> tuple[torch.Tensor, torch.Tensor]:
 	"""Annotate a set of seqlets according to a motif database using TOMTOM.
 
 	This function takes in a set of seqlets and a motif database and assigns
 	to each seqlet the most significant motif match. This match is done using
 	TOMTOM on just the one-hot encoded sequence for the seqlet and the PWM
-	for the motifs. If no motifs have a statistical significance below the
-	provided threshold, an index of -1 is returned.
+	for the motifs. No threshold is applied: the closest motif is returned for
+	every seqlet however poor the match, so filter on the returned p-values to
+	keep only significant matches.
 
 	The computation is independent for each seqlet, so ordering of seqlets
 	should not matter, nor should running this function on a subset of seqlets
@@ -53,7 +54,8 @@ def annotate_seqlets(
 		A BED-formatted set of seqlets to annotate. The first three columns
 		must correspond to the example index in `X`, the start, and the end
 		(both base-0). The annotations can have additional columns, but those
-		are ignored.
+		are ignored. A seqlet that is empty or not entirely within `X` raises a
+		ValueError. With no seqlets, the returned tensors have no rows.
 
 	motifs: dict or str
 		A dictionary of motifs where the keys are motif names and the values
@@ -62,7 +64,8 @@ def annotate_seqlets(
 
 	n_nearest: int, optional
 		The number of motif matches to return for each seqlet, starting with
-		the most significant hit. Default is 1.
+		the most significant hit. Cannot be more than the number of motifs.
+		Default is 1.
 
 	n_jobs: int, optional
 		The number of threads to run TOMTOM on in parallel, capped by numba's
@@ -78,15 +81,32 @@ def annotate_seqlets(
 		The index of the most significant motif hit(s) for each seqlet.
 
 	pvals: torch.Tensor, shape=(len(seqlets), n_nearest)
-		The p-value of the returned significant hits.
+		The p-value of each returned hit.
 	"""
 
 	if isinstance(motifs, str):
 		motifs = read_meme(motifs)
 
 	motif_pwms = list(motifs.values())
+	if n_nearest > len(motif_pwms):
+		raise ValueError("n_nearest={} is more than the {} motifs given.".format(
+			n_nearest, len(motif_pwms)))
 
 	_check_one_batch_axis(X)
+
+	if len(seqlets) == 0:
+		return (torch.zeros((0, n_nearest), dtype=torch.int32),
+			torch.zeros((0, n_nearest), dtype=torch.float64))
+
+	idxs, starts, ends = seqlets.iloc[:, :3].values.T
+	invalid = ((idxs < 0) | (idxs >= X.shape[0]) | (starts < 0) |
+		(ends > X.shape[-1]) | (starts >= ends))
+	if invalid.any():
+		i = invalid.argmax()
+		raise ValueError("Each seqlet must be a non-empty span within X, which "
+			"has {} examples of length {}; row {} is example_idx={}, start={}, "
+			"end={}.".format(X.shape[0], X.shape[-1], i, idxs[i], starts[i],
+			ends[i]))
 
 	X_seqlets = []
 	for example_idx, start, end in seqlets.iloc[:, :3].values:
@@ -131,16 +151,16 @@ def count_annotations(
 		the second column is the annotation_idx. Both should be integers. 
 
 	dtype: torch.dtype, optional
-		The dtype of the returned matrix. Default is torch.uint8. Note that
-		counts above 255 will silently overflow under the default dtype; pass
-		a wider dtype (e.g. `torch.int32`) if any (example, annotation) pair
-		may occur more than 255 times.
+		The dtype of the returned matrix. A count that it cannot hold, which
+		is any above 255 for the default, raises a ValueError; pass a wider
+		dtype (e.g. `torch.int32`) then. With `dim`, the counts are the sums
+		along that axis. Default is torch.uint8.
 
 	shape: tuple of (int, int) or None, optional
 		A user-defined shape of the returned count matrix. Use this if you are
 		not sure whether all examples or annotations are observed in `X` but you
-		want to have a constant shape. If None, derive shape from the maximum
-		values in `X`. Default is None.
+		want to have a constant shape, or if `X` may hold no annotations. If
+		None, derive shape from the maximum values in `X`. Default is None.
 
 	dim: None, 0, or 1, optional
 		Whether to aggregate the counts along one of the axes. If set to None,
@@ -153,7 +173,7 @@ def count_annotations(
 	Returns
 	-------
 	y: torch.Tensor, shape=(max(example_idx), max(motif_idx))
-		A sparse tensor where each row is an example and each column is an
+		A tensor on the CPU where each row is an example and each column is an
 		annotation and the values within are the number of times each annotation
 		appears in each example.
 	"""
@@ -171,12 +191,18 @@ def count_annotations(
 
 		X = torch.vstack(x_).T
 
-	_validate_input(X, 'X', shape=(-1, 2), min_value=0)
+	_validate_input(X, 'X', shape=(-1, 2))
+	if len(X) > 0:
+		_validate_input(X, 'X', min_value=0)
+	elif shape is None:
+		raise ValueError("count_annotations requires at least one annotation "
+			"when `shape` is not given.")
 
-	X = X.type(torch.int64)
+	X = X.type(torch.int64).cpu()
 	X_ones = torch.ones(len(X), dtype=dtype)
 
-	n_examples, n_annotations = X.max(dim=0).values + 1
+	n_examples, n_annotations = (X.max(dim=0).values + 1 if len(X) > 0
+		else (0, 0))
 
 	if shape is not None:
 		if n_examples > shape[0] or n_annotations > shape[1]:
@@ -201,7 +227,21 @@ def count_annotations(
 		y = torch.zeros(n_examples * n_annotations, dtype=dtype)
 		y.scatter_add_(0, X_idxs, X_ones)
 		y = y.reshape(n_examples, n_annotations)
-	
+
+	# A count that wraps or stops increasing leaves the total short. In the full
+	# matrix that takes an example with more annotations than int8, the
+	# narrowest dtype, can count, so only the rows of those are summed. A bool
+	# matrix marks which pairs occur, rather than counting them.
+	y_, total = y, len(X)
+	if dim is None:
+		totals = torch.bincount(X[:, 0], minlength=int(n_examples))
+		rows = totals > 127
+		y_, total = y[rows], totals[rows].sum()
+
+	if dtype != torch.bool and y_.sum(dtype=torch.float64) != total:
+		raise ValueError("A count does not fit in {}; pass a wider dtype, such "
+			"as torch.int32.".format(dtype))
+
 	return y
 
 

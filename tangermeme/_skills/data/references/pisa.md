@@ -16,8 +16,8 @@ pisa(model, X, args=None, batch_size=32, references=dinucleotide_shuffle,
   for one task, so a profile head `(batch, n_tasks, length)` is wrapped to
   `(batch, length)` first; every entry of axis 1 is explained, there is no
   `target=`. Any other trailing axis raises `ValueError`.
-- `X` must be floating point: int8 raises `only Tensors of floating point
-  dtype can require gradients`. The one entry point that does not upcast.
+- `X`, `references` and `args` are cast to the dtype of the model's
+  parameters one example at a time, so `X` can be int8.
 - No `only_warn`; unknown characters are rejected.
 - Memory is `n_outputs` times a `deep_lift_shap` call at the same
   `batch_size`; lower `batch_size` first.

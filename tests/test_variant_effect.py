@@ -466,6 +466,20 @@ def test_substitution_effect_rejects_duplicate_positions():
 		substitution_effect(model, X, substitutions)
 
 
+@pytest.mark.parametrize("row", [[0, -1, 0], [-1, 19, 0]])
+def test_substitution_effect_rejects_negative_duplicates(row):
+	# A negative index can name the same (example, position) as another row.
+	model = SumModel()
+	X = random_one_hot((1, 4, 20), random_state=0)
+
+	with pytest.raises(ValueError, match="duplicate"):
+		substitution_effect(model, X, torch.tensor([[0, 19, 2], row]))
+
+	y = substitution_effect(model, X, torch.tensor([row]))
+	assert torch.equal(y.y_after, substitution_effect(model, X,
+		torch.tensor([[0, 19, 0]])).y_after)
+
+
 def test_substitution_effect_allows_repeated_position_across_examples():
 	model = SumModel()
 	X = random_one_hot((2, 4, 20), random_state=0)

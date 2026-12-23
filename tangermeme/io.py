@@ -1973,34 +1973,80 @@ def read_vcf(filename: str) -> pandas.DataFrame:
 	"""Read a VCF file into a pandas DataFrame
 
 	This function takes in the name of a file that is VCF formatted and returns
-	a pandas DataFrame with the comments filtered out. This will only return the
-	first 9 columns (CHROM, POS, ID, REF, ALT, QUAL, FILTER, INFO, FORMAT); any
-	per-sample genotype columns past column 9 are silently dropped.
+	a pandas DataFrame with the comments, the lines that start with `#`, filtered
+	out. This will only return the first 9 columns (CHROM, POS, ID, REF, ALT,
+	QUAL, FILTER, INFO, FORMAT); any per-sample genotype columns past column 9
+	are silently dropped. A VCF without genotypes has no FORMAT column, and its
+	FORMAT is NaN in every row, so the columns returned are always the same.
 
-	Compressed VCFs are read transparently when pandas detects the compression
-	from the filename extension (e.g., `.vcf.gz` works via `pandas.read_csv`).
-	BCF (binary VCF) files are NOT supported by this function.
+	Compressed VCFs are read transparently when the filename extension gives the
+	compression: `.vcf.bgz` is read as gzip, and pandas detects the others, such
+	as `.vcf.gz`. BCF (binary VCF) files are NOT supported by this function.
 
 
 	Parameters
 	----------
 	filename: str
 		The path to the VCF-formatted file to read in. May be plain `.vcf` or
-		gzip-compressed `.vcf.gz`.
+		gzip-compressed `.vcf.gz` or `.vcf.bgz`.
 
 
 	Returns
 	-------
 	vcf: pandas.DataFrame
 		A pandas DataFrame containing the rows, with columns CHROM, POS, ID,
-		REF, ALT, QUAL, FILTER, INFO, FORMAT.
+		REF, ALT, QUAL, FILTER, INFO, FORMAT. POS is an integer, 1-based as in
+		the file, and the others are strings.
 	"""
 
 	names = ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", 
 		"FORMAT"]
-	dtypes = {name: str for name in names}
-	dtypes['POS'] = int
+	compression = 'gzip' if str(filename).endswith('.bgz') else 'infer'
 
-	vcf = pandas.read_csv(filename, delimiter='\t', comment='#', names=names, 
-		dtype=dtypes, usecols=range(9))
+	# pandas' own comment option also cuts a line at a # inside a field, so the
+	# header's lines are counted, reading each line as one column since none
+	# holds the separator, and then skipped.
+	n_header = 0
+	with pandas.read_csv(filename, sep='\x01', header=None, names=['line'],
+		dtype=str, quoting=csv.QUOTE_NONE, skip_blank_lines=False,
+		keep_default_na=False, compression=compression, chunksize=1024) as chunks:
+		for chunk in chunks:
+			is_header = chunk['line'].str.match(r'#|\s*$')
+			n_header += int(is_header.cummin().sum())
+			if not is_header.all():
+				break
+
+	def read(pos_dtype):
+		dtypes = {name: str for name in names}
+		dtypes['POS'] = pos_dtype
+
+		for n_columns in 9, 8:
+			if hasattr(filename, 'seek'):
+				filename.seek(0)
+
+			try:
+				return pandas.read_csv(filename, delimiter='\t',
+					names=names[:n_columns], dtype=dtypes,
+					usecols=range(n_columns), skiprows=n_header,
+					compression=compression)
+			except pandas.errors.ParserError:
+				if n_columns == 8:
+					raise
+
+	# A comment between two variants usually has no integer where POS is, so the
+	# positions are then converted after such lines are dropped.
+	try:
+		vcf = read(int)
+	except ValueError:
+		vcf = read(str)
+
+	is_comment = vcf['CHROM'].str.startswith('#', na=False)
+	if is_comment.any():
+		vcf = vcf[~is_comment].reset_index(drop=True)
+
+	vcf['POS'] = vcf['POS'].astype(int)
+	if 'FORMAT' not in vcf:
+		vcf['FORMAT'] = pandas.Series(numpy.nan, index=vcf.index,
+			dtype=vcf['INFO'].dtype)
+
 	return vcf
