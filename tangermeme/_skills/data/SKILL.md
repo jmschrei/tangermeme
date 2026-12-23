@@ -22,7 +22,7 @@ number of objects, or run zero iterations without a word.
 | **saliency** (input x gradient, one backward pass) and **dependency maps** (epistasis, motif-flank interactions) | `references/dependency_map.md` |
 | **PISA**: attribution of every output position | `references/pisa.md` |
 | effect of a motif or region: **marginalize, ablate, spacing**; choosing backgrounds | `references/motif-effects.md` |
-| **variant effects** from a VCF: substitution, deletion, insertion | `references/variant-effect.md` |
+| **variant effects** from a VCF: windows of both alleles, substitution, deletion, insertion, aligning the profiles of an indel | `references/variant-effect.md` |
 | **seqlets** from attributions, choosing a threshold with a control | `references/seqlets.md` |
 | **motif labels and counts**: TOMTOM, co-occurrence, spacing | `references/annotate.md` |
 | **logos** with seqlet or motif annotations | `references/plot.md` |

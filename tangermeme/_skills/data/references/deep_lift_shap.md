@@ -63,11 +63,12 @@ dropped, any other trailing axis (a profile) raises `ValueError`. Wrap first:
 ## Convergence deltas
 
 Attributions of each example-reference pair sum to the difference in output.
-The delta is the violation. Relative to the output difference: 1e-5 or
-below is floating-point noise (higher on CUDA than on the CPU, an order of
-magnitude higher under `dtype=torch.bfloat16` or `float16`, 1e-16 at fp64);
-anything larger means an operation the hooks do not cover and the logo may
-still look motif-like. The warning is a `RuntimeWarning`, one per batch.
+The delta is the violation. Relative to the output difference, on the CPU 1e-5
+or below is floating-point noise (1e-16 at fp64). On CUDA noise is about 1e-4
+with TF32 off and 1e-3 to 1e-2 with it on, the default, and higher under
+`dtype=torch.bfloat16` or `float16`. Anything larger, or a delta that stays
+with `device="cpu"`, means an operation the hooks do not cover, and the logo
+may still look motif-like. The warning is a `RuntimeWarning`, one per batch.
 Agreement with ISM does not detect a missing rule: on a model with an
 unhooked softmax the wrong and the corrected attributions correlated equally
 with ISM. Finding and fixing the operation: `references/deep_lift_shap-unhooked-ops.md`.
@@ -98,10 +99,10 @@ or every pair warns.
 Every hooked module caches activations for `2 x batch_size` rows, so memory
 follows `batch_size x length x width x depth`, not parameter count: a 197 KB
 cherimoya of width 32 on 2,114 bp took 3.7 GB at `batch_size=64`. Lower
-`batch_size` or `n_shuffles` on OOM; attributions are unchanged. The first
-call in a process pays 15 to 35 s of CUDA warm-up; time the second. Models
-need not live on the GPU: keep them on the CPU and pass `device=`, each call
-moves one over and back.
+`batch_size`, which changes attributions only by rounding, or `n_shuffles` on
+OOM. The first call in a process pays 15 to 35 s of CUDA warm-up; time the
+second. Models need not live on the GPU: keep them on the CPU and pass
+`device=`, each call moves one over and back.
 
 ## Output
 

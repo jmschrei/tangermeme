@@ -75,19 +75,19 @@ def greedy_marginalize(
 		inputs, and the additional ones must be specified in the `args`
 		parameter.
 
-	X: torch.tensor, shape=(1, len(alphabet), length), or PackedSequence
-		A one-hot encoded sequence to use as the base for design. This must be
-		a single sequence and has the first dimension for broadcasting reasons.
-		A PackedSequence of background sequences stays packed while motifs are
-		substituted into it and predictions are made, and the designed
-		sequence is returned packed.
+	X: torch.tensor, shape=(-1, len(alphabet), length), or PackedSequence
+		A one-hot encoded set of background sequences that the construct is
+		substituted into, over which the loss is averaged. A PackedSequence
+		stays packed while motifs are substituted into it and predictions are
+		made, and the designed construct is returned packed.
 
 	y: torch.Tensor or list
-		A tensor, or a list of numbers, providing the desired output from the
-		model. The type and shape must be compatible with the provided loss
-		function and comparable to the output from `model`, i.e., a shape of
-		(1, n) where n is the number of outputs from the model. The
-		first dimension is 1 to make broadcasting work correctly.
+		A tensor, or a list of numbers, providing the desired change in the
+		output from the model when the construct is added, i.e.,
+		f(X + construct) - f(X). The type and shape must be compatible with the
+		provided loss function, i.e., a shape of (1, n) where n is the number
+		of outputs from the model. The first dimension is 1 to make
+		broadcasting work correctly.
 
 	motifs: list of strings
 		A list of strings where each string is a motif that can be inserted into

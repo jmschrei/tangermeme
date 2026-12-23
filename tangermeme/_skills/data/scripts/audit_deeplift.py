@@ -8,9 +8,7 @@ torch operation that no DeepLIFT rule covers, attributed to the innermost
 module running it: a functional ``softmax``, a ``*`` between two activations,
 a custom module with no rule. ``check_convergence`` runs ``deep_lift_shap``
 and measures summation-to-delta itself, relative to the scale of the output
-differences, because the library's warning compares each delta against an
-absolute threshold and a model with small outputs can be badly wrong in
-silence.
+differences.
 
 Importable::
 

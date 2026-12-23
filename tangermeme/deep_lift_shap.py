@@ -502,8 +502,8 @@ def deep_lift_shap(
 	run per example and the attributions will only be averaged across the
 	references after they have all been covered. You may want to do this if the
 	model or examples are so large that only a few can fit in memory at a time.
-	The result will be identical to if all examples could fit in memory and
-	each batch contained all the references.
+	The result is the same, up to rounding, as if all examples could fit in
+	memory and each batch contained all the references.
 
 	Convergence deltas are calculated automatically for each example-reference
 	pair. Theoretically, these should be zero, but may in practice just be a

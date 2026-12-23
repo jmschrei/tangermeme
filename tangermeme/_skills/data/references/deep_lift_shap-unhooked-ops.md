@@ -37,7 +37,8 @@ not; read the line to tell them apart. The audit sees one input's path; the
 relative convergence error is the measurement that settles it. On the
 fixtures it was run on: a conv model with a functional softmax gate reported
 `('GatedConv', 'softmax')` and `('GatedConv', 'mul')` with relative error
-0.30 and zero library warnings; `TransformerEncoderLayer` reports its fused
+0.30, which the absolute `warning_threshold` can miss in a model with small
+outputs and the 1% relative warning reports; `TransformerEncoderLayer` reports its fused
 `multi_head_attention_forward`; `enformer_pytorch`'s `AttentionPool` reports
 `softmax` and `mul`.
 

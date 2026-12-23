@@ -1193,9 +1193,9 @@ def _shuffle_bins(codes, n_shuffles, bin_ptr, bin_starts, bin_ends,
 
 def _local_shuffle_packed(X, n, bin_size, min_bin_size, rng, verbose,
 	alphabet):
-	"""The packed path of `local_dinucleotide_shuffle`: draw every bin and
-	seed from `rng` in the order the one-hot path draws them, then shuffle
-	and pack all of them in one call."""
+	"""The path of `local_dinucleotide_shuffle` for four-character alphabets:
+	draw every bin and seed from `rng` in the order the loop over other
+	alphabets draws them, then shuffle and pack all of them in one call."""
 
 	bin_ptr, starts, ends, seeds = [0], [], [], []
 	for i in range(X.shape[0]):
