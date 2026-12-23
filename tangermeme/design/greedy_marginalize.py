@@ -9,9 +9,12 @@ from typing import Any
 
 import torch
 
-from tqdm import tqdm
+from tqdm import trange
 
+from .._compat import _preserve_model_state
+from .._compat import _resolve_device
 from ..utils import _cast_as_tensor
+from ..utils import _cat_packed
 from ..utils import one_hot_encode
 from ..utils import PackedSequence
 from ..utils import reverse_complement as rc
@@ -138,7 +141,8 @@ def greedy_marginalize(
 		raises a ValueError. Default is ['A', 'C', 'G', 'T'].
 
 	batch_size: int, optional
-		The number of examples to make predictions for at a time. Default is 32.
+		The number of examples to make predictions for at a time. On CUDA a batch
+		can hold the sequences of several candidates. Default is 32.
 
 	device: str or torch.device or None, optional
 		The device to move the model and batches to when making predictions. If
@@ -193,64 +197,81 @@ def greedy_marginalize(
 	chosen_motifs = []
 	chosen_pos = []
 
-	while True:
-		if iteration == max_iter:
-			break
+	# On CUDA, each call to predict gets as many candidates as fit in one batch.
+	# A larger batch is not faster on every CPU model.
+	device = _resolve_device(device)
+	n = X.shape[0]
+	n_together = max(1, batch_size // n) if device.type == "cuda" else 1
 
-		tic = time.time()
-		best_improvement, best_motif_idx, best_pos = 0, -1, -1
+	with _preserve_model_state(model, device):
+		while True:
+			if iteration == max_iter:
+				break
 
-		X_ = X if packed else torch.clone(X) 
-		for motif, pos in zip(chosen_motifs, chosen_pos):
-			X_ = substitute(X_, motif, start=pos, alphabet=alphabet)
+			tic = time.time()
+			best_improvement, best_motif_idx, best_pos = 0, -1, -1
 
-		for idx, motif_ohe in enumerate(tqdm(motifs_ohe, disable=not verbose)):
-			last = X.shape[-1] - motif_ohe.shape[-1]
-			if iteration == 0:
-				lflank = min(left_flank - 1, last)
-				rflank = lflank + 1
-			else:
-				lflank = max(left_flank - max_spacing - motif_ohe.shape[-1], 0)
-				rflank = min(right_flank + max_spacing, last) + 1
+			X_ = X if packed else torch.clone(X) 
+			for motif, pos in zip(chosen_motifs, chosen_pos):
+				X_ = substitute(X_, motif, start=pos, alphabet=alphabet)
 
-			for pos in range(lflank, rflank):
-				Xm_ = substitute(X_, motif_ohe, start=pos)
+			candidates = []
+			for idx, motif_ohe in enumerate(motifs_ohe):
+				last = X.shape[-1] - motif_ohe.shape[-1]
+				if iteration == 0:
+					lflank = min(left_flank - 1, last)
+					rflank = lflank + 1
+				else:
+					lflank = max(left_flank - max_spacing - motif_ohe.shape[-1], 0)
+					rflank = min(right_flank + max_spacing, last) + 1
 
-				y_hat = predict(model, Xm_, args=args, batch_size=batch_size,
-					device=device, verbose=False) - y_orig
+				candidates.extend((idx, pos) for pos in range(lflank, rflank))
 
-				loss_curr = loss(
-					y[:, output_mask].expand_as(y_hat[:, output_mask]), 
-					y_hat[:, output_mask],
-				).mean()
+			for i in trange(0, len(candidates), n_together, disable=not verbose):
+				chunk = candidates[i:i+n_together]
+				Xm_ = [substitute(X_, motifs_ohe[idx], start=pos)
+					for idx, pos in chunk]
+				Xm_ = _cat_packed(Xm_) if packed else torch.cat(Xm_)
+				args_ = None if args is None else [torch.cat([a] * len(chunk))
+					for a in args]
+
+				y_hats = predict(model, Xm_, args=args_, batch_size=batch_size,
+					device=device, verbose=False)
+
+				for (idx, pos), y_hat in zip(chunk, y_hats.split(n)):
+					y_hat = y_hat - y_orig
+
+					loss_curr = loss(
+						y[:, output_mask].expand_as(y_hat[:, output_mask]), 
+						y_hat[:, output_mask],
+					).mean()
 				
-				improvement = loss_prev - loss_curr
-				if improvement > best_improvement:
-					best_improvement = improvement
-					best_motif = motifs[idx]
-					best_motif_idx = idx
-					best_pos = pos
-					best_loss = loss_curr
+					improvement = loss_prev - loss_curr
+					if improvement > best_improvement:
+						best_improvement = improvement
+						best_motif = motifs[idx]
+						best_motif_idx = idx
+						best_pos = pos
+						best_loss = loss_curr
 
+			if best_motif_idx != -1:
+				chosen_motifs.append(best_motif)
+				chosen_pos.append(best_pos)
+				loss_prev = best_loss
 
-		if best_motif_idx != -1:
-			chosen_motifs.append(best_motif)
-			chosen_pos.append(best_pos)
-			loss_prev = best_loss
+				left_flank = min(left_flank, best_pos)
+				right_flank = max(right_flank, best_pos + len(best_motif))
 
-			left_flank = min(left_flank, best_pos)
-			right_flank = max(right_flank, best_pos + len(best_motif))
+				if verbose:
+					print(("Iteration {} -- Loss: {:4.4}, Improvement: {:4.4}, " + 
+						"Motif Idx: {}, Pos Idx: {}, Time (s): {:4.4}").format(
+							iteration+1, best_loss, best_improvement, 
+							best_motif_idx, best_pos, time.time() - tic))
 
-			if verbose:
-				print(("Iteration {} -- Loss: {:4.4}, Improvement: {:4.4}, " + 
-					"Motif Idx: {}, Pos Idx: {}, Time (s): {:4.4}").format(
-						iteration+1, best_loss, best_improvement, 
-						best_motif_idx, best_pos, time.time() - tic))
+			if best_improvement <= tol:
+				break
 
-		if best_improvement <= tol:
-			break
-
-		iteration += 1
+			iteration += 1
 
 	Xn = ['N' for _ in range(X.shape[-1])]
 	for motif, pos in zip(chosen_motifs, chosen_pos):
