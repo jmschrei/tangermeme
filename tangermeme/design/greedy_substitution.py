@@ -58,9 +58,11 @@ def greedy_substitution(
 	Parameters
 	----------
 	model: torch.nn.Module
-		A PyTorch model to use for making predictions. These models can take in
-		any number of inputs and make any number of outputs. The additional
-		inputs must be specified in the `args` parameter.
+		A PyTorch model to use for making predictions. The model must return a
+		single tensor of shape (-1, n, ...), where n is the number of outputs;
+		wrap a model that returns several tensors. It can take in any number of
+		inputs, and the additional ones must be specified in the `args`
+		parameter.
 
 	X: torch.tensor, shape=(1, len(alphabet), length), or PackedSequence
 		A one-hot encoded sequence to use as the base for design. This must be
@@ -70,11 +72,11 @@ def greedy_substitution(
 		A PackedSequence of one sequence is decoded to int8 at the start, and
 		the designed sequences are returned packed.
 
-	y: torch.Tensor or list of torch.Tensors or None
-		A tensor or list of Tensors providing the desired output from the model.
-		The type and shape must be compatible with the provided loss function
-		and comparable to the output from `model`. Each tensor should have a
-		shape of (1, n) where n is the number of outputs from the model. The 
+	y: torch.Tensor or list or None
+		A tensor, or a list of numbers, providing the desired output from the
+		model. The type and shape must be compatible with the provided loss
+		function and comparable to the output from `model`, i.e., a shape of
+		(1, n) where n is the number of outputs from the model. The
 		first dimension is 1 to make broadcasting work correctly. If None,
 		simply choose the edit that yields the strongest response from the
 		model. Default is None.
@@ -82,7 +84,8 @@ def greedy_substitution(
 	motifs: list of strings or None
 		A list of strings where each string is a motif that can be inserted into
 		the sequence. These strings will be one-hot encoded according to the
-		provided alphabet. If None, use the provided alphabet as the motifs to
+		provided alphabet, and an N keeps the base already at its position, as
+		in `ersatz.substitute`. If None, use the provided alphabet as the motifs to
 		only change one character at a time. Default is None.
 
 	loss: function, optional
@@ -100,7 +103,8 @@ def greedy_substitution(
 		motif can be substituted in starting at each allowed position even if
 		the contiguous span of the mask is shorter than the motif. True means
 		that a motif can be substituted in starting at that position and False
-		means that it cannot be. Default is None.
+		means that it cannot be. A motif with no allowed position that it fits
+		at is skipped. Default is None.
 
 	output_mask: torch.Tensor or None, optional
 		A mask on the outputs from the model to consider. True means to include
@@ -123,8 +127,8 @@ def greedy_substitution(
 	args: tuple or list or None, optional
 		An optional set of additional arguments to pass into the model. If
 		provided, each element in the tuple or list is one input to the model
-		and the element must be formatted to be the same batch size as `X`. If
-		None, no additional arguments are passed into the forward function.
+		with a first dimension of 1, like `X`, and is used for every candidate.
+		If None, no additional arguments are passed into the forward function.
 		Default is None.
 
 	alphabet : list or tuple, optional
@@ -207,13 +211,17 @@ def greedy_substitution(
 			if len(motif) > 1:
 				input_mask_[-len(motif)+1:] = False
 			input_idxs = torch.where(input_mask_ == True)[0].numpy()
+			if len(input_idxs) == 0:
+				continue
 
 			X_ = X.float().repeat(input_idxs.shape[0], 1, 1).numpy(force=True)
 			with _torch_threads():
 				_fast_tile_substitute(X_, motif_ohe, input_idxs)
 			X_ = torch.from_numpy(X_).to(X.dtype)
 
-			y_hat = predict(model, X_, args=args, batch_size=batch_size, 
+			args_ = None if args is None else [a.expand(len(X_), *a.shape[1:])
+				for a in args]
+			y_hat = predict(model, X_, args=args_, batch_size=batch_size,
 				device=device, verbose=False)
 
 			if y is not None:

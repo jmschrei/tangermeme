@@ -13,17 +13,18 @@ construct = greedy_marginalize(model, X_backgrounds, y=y_delta, motifs=motif_str
 
 - The model must return one tensor `(batch, n_outputs)`; wrap a
   `(profile, counts)` model first (`references/model-wrapping.md`). `y` is
-  `(1, n_outputs)`, or a list for a multi-output model. `loss` returns one
-  value per element (`MSELoss(reduction='none')` is the default); a reducing
-  loss breaks the per-candidate ranking.
+  `(1, n_outputs)`. `loss` returns one value per element
+  (`MSELoss(reduction='none')` is the default); a reducing loss breaks the
+  per-candidate ranking.
 - `greedy_substitution` and `beam_substitution` take one sequence
   (`X.shape[0] == 1`, else `ValueError`); loop over examples.
 - `reverse_complement=True` (default) also tries each motif's reverse
   complement; `verbose` prints motif indices into `motifs + reverse
   complements`, so an index `>= len(motifs)` is a reverse complement.
   `input_mask` marks allowed start positions; a motif may run past the
-  masked span. Pass `['A', 'C', 'G', 'T']` as `motifs` for single-base
-  design.
+  masked span, and one with no allowed start is skipped. An `N` in a motif
+  keeps the base already there. `args` are `(1, ...)` tensors, used for every
+  candidate. Pass `['A', 'C', 'G', 'T']` as `motifs` for single-base design.
 - `screen` draws `batch_size` candidates per iteration (not `predict`'s
   batch size), keeps the top `n_best`, and warns about a broadcast when
   `y=None`; `shape` excludes the batch axis.

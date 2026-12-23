@@ -16,6 +16,16 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 
+design
+------
+
+	- An ``N`` in a motif keeps the base already at its position in ``greedy_substitution``, ``beam_substitution`` and ``greedy_marginalize``, as in ``ersatz.substitute``. The first two scored each placement with the ``N`` positions blanked out and then applied the motif with the original bases kept, so the placement chosen was often not the best one; ``greedy_marginalize`` erased the bases of earlier motifs under an ``N`` from the construct it returned. Designs from motifs that contain an ``N`` change.
+	- ``greedy_marginalize`` encodes the motifs it has already chosen with ``alphabet``. From the second round on it encoded them as ACGT, so any other alphabet built on the wrong bases.
+	- ``greedy_marginalize`` does not try positions where a motif would run past either end of the sequence, which raised a ``ValueError``.
+	- ``greedy_substitution`` and ``beam_substitution`` take ``args``, tensors with a first dimension of 1 that are used for every candidate, where any ``args`` raised a ``ValueError``.
+	- ``greedy_substitution`` and ``beam_substitution`` skip a motif that ``input_mask`` leaves no start for, where they raised a ``ValueError``.
+	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
+
 
 Version 1.7.0
 =============
