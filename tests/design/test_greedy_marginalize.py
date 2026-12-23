@@ -12,6 +12,7 @@ from tangermeme.ersatz import substitute
 from tangermeme.predict import predict
 from tangermeme.io import read_meme
 from tangermeme.utils import characters
+from ..toy_models import FlattenDense
 from ..toy_models import SmallDeepSEA
 
 
@@ -157,3 +158,47 @@ def test_greedy_marginalize_near_edges(motif, device):
 
 	assert X_hat.shape[-1] == 20
 	assert (X_hat.argmax(dim=0) == weight.argmax(dim=0)).all()
+
+
+class _Recorder(torch.nn.Module):
+	"""Records the size of each batch, and how often the model changes
+	device."""
+
+	def __init__(self):
+		super(_Recorder, self).__init__()
+		self.model = FlattenDense(n_outputs=1)
+		self.batches = []
+		self.n_moves = 0
+
+	def to(self, *args, **kwargs):
+		before = self.model.dense.weight.device
+		super(_Recorder, self).to(*args, **kwargs)
+		self.n_moves += self.model.dense.weight.device != before
+		return self
+
+	def forward(self, X, alpha=0):
+		self.batches.append(len(X))
+		return self.model(X, alpha)
+
+
+def test_greedy_marginalize_batches(X_marg, cuda_device):
+	# CUDA batches hold several candidates, with the same design as the CPU,
+	# which predicts one at a time.
+	torch.manual_seed(0)
+	model = _Recorder()
+	motifs = ['GATAAG', 'CCGC']
+	kwargs = dict(args=(torch.arange(5.0).unsqueeze(1),), batch_size=20,
+		max_iter=3, tol=0)
+
+	X_hat_cpu = greedy_marginalize(model, X_marg, [[10.0]], motifs,
+		device="cpu", **kwargs)
+	assert set(model.batches) == {5}
+
+	model.batches = []
+	X_hat = greedy_marginalize(model, X_marg, [[10.0]], motifs,
+		device=cuda_device, **kwargs)
+	assert torch.equal(X_hat, X_hat_cpu)
+	assert model.batches.count(20) > len(model.batches) / 2
+
+	# To the GPU and back for the backgrounds, and once more for the search.
+	assert model.n_moves == 4

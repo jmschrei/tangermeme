@@ -16,6 +16,12 @@ io
 	- ``extract_loci`` no longer accepts bigWigs opened with pybigtools, which were deprecated for removal in 1.9.0 and are removed now; a path or a ``figwig.BigWigReader`` gives the same values, read together on ``n_jobs`` threads. pybigtools is no longer a test dependency, and tangermeme is tested on Python 3.14 and 3.15.
 	- ``extract_loci`` raises a ``ValueError`` naming the parameter when ``signals`` or ``in_signals`` is an empty list, which raised an ``UnboundLocalError``; pass None for no signals.
 	- ``read_vcf`` treats only lines that start with ``#`` as comments. It cut a row at any ``#``, so a variant with the ID ``rs#3`` lost its REF and ALT, and an INFO field holding a ``#`` lost the rest of its text, without a warning. VCFs without genotypes, which have eight columns, are read, with FORMAT as NaN in every row, where they raised a ``ParserError``, and ``.vcf.bgz`` files are read as gzip. Other files give the same DataFrame as before.
+	- Added ``extract_variants``, which takes a VCF, or a DataFrame with its columns, and a genome and returns the window around each variant with the reference allele and with the alternate allele, along with a DataFrame of the allele each row holds. It handles substitutions, insertions, deletions, and replacements that share no first base, splits multi-allelic variants into one row for each alternate allele, and keeps the input's index. Alleles that cannot be used, such as those whose REF is not what the genome holds, are dropped with a ``TangermemeWarning`` that gives the number for each reason.
+
+variant_effect
+--------------
+
+	- Added ``align_alleles``, which puts per-position outputs for alternate alleles, such as profiles and attributions, on the positions of the reference. An insertion or deletion moves everything to its right, so comparing the outputs of the two alleles column by column shows differences far from the variant where the model predicts none.
 
 deep_lift_shap and pisa
 -----------------------
@@ -28,6 +34,8 @@ deep_lift_shap and pisa
 ablate, marginalize and space
 -----------------------------
 
+	- ``ablate_annotations`` and ``marginalize_annotations`` with ``predict``, the default ``func``, predict the original sequences once rather than once per annotation, and on CUDA they put the sequences of several annotations in one batch. A model that is random in evaluation mode therefore gives annotations of one example the same ``y_befores``, and float32 outputs on CUDA can differ in the last digits. Any other ``func`` is called for each annotation as before, since it can draw random numbers, as ``deep_lift_shap`` does.
+	- ``ablate_annotations``, ``marginalize_annotations`` and ``space`` keep the model on the device for the whole call when ``func`` is a tangermeme function. A model on the CPU was moved to the GPU and back for every inner call.
 	- ``ablate_annotations`` takes ``args`` with a row for each example in ``X`` and gives each annotation the row of its example. It passed every row with a single example, which raised a ``ValueError`` when ``X`` had more than one.
 	- ``ablate``, ``ablate_annotations``, ``marginalize_annotations`` and ``space`` take a ``func`` that returns an entry per model output inside each of its own outputs, such as ``saturation_mutagenesis`` with ``raw_outputs=True`` on a model with several outputs, which raised an ``AttributeError`` or a ``TypeError``.
 
@@ -68,6 +76,7 @@ design
 	- ``greedy_marginalize`` does not try positions where a motif would run past either end of the sequence, which raised a ``ValueError``.
 	- ``greedy_substitution`` and ``beam_substitution`` take ``args``, tensors with a first dimension of 1 that are used for every candidate, where any ``args`` raised a ``ValueError``.
 	- ``greedy_substitution`` and ``beam_substitution`` skip a motif that ``input_mask`` leaves no start for, where they raised a ``ValueError``.
+	- ``greedy_marginalize`` keeps the model on the device between rounds and, on CUDA, puts the sequences of several candidates in one batch. Each candidate was a call to ``predict`` of its own, which moved a model on the CPU to the GPU and back. Outputs on the CPU are unchanged; on CUDA they can differ in the last digits.
 	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
 
 match
@@ -77,6 +86,7 @@ match
 	- ``extract_matching_loci`` gives a ``TangermemeWarning`` with both numbers when there are fewer background regions than loci. It returned the shorter set without saying so.
 	- ``extract_matching_loci`` takes any ``gc_bin_width``. A width such as 0.035 or 0.06 raised an ``IndexError`` when a window's GC content was near 1.
 	- ``extract_matching_loci`` takes the loci and the FASTA as ``os.PathLike`` objects, and skips the track, browser and comment lines of a BED file, as ``extract_loci`` does.
+	- ``extract_matching_loci`` counts G, C and N in one read of each window with the kernel ``extract_loci`` reads FASTA files with, and reads only the bases of a ``bigwig`` that it sums, a chunk of windows at a time. It read each locus twice through pyfaidx, and held the signal of a whole chromosome in float64. The loci returned are the same. Matching 5,000 loci on chr20 to chr22 of hg38 took 0.32 s where it took 5.5 s on one thread, and filtering chr1 with a bigWig peaked at 1.1 GB where it peaked at 5.4 GB.
 
 deep_lift_shap
 --------------
@@ -106,6 +116,36 @@ seqlet
 	- ``recursive_seqlets`` keeps its compiled kernels on disk, as the other numba functions do, so the first call of every process after the first takes 0.02 s where it took 4.9 s. ``import tangermeme.seqlet`` takes 1.0 s where it took 1.3 s, as scikit-learn is imported by the first call of ``tfmodisco_seqlets``. The seqlets are the same.
 
 	- ``tfmodisco_seqlets`` is 13 times faster on 100 sequences of 2,114 bp and 7 times faster on 1,000, at one CPU thread. The seqlets are the same.
+
+plot
+----
+
+	- ``plot_logo`` and ``interactive_logo`` take ``start`` without ``end`` and ``end`` without ``start``. The logo was cut only when both were given, but the annotations were placed as if it had been, so ``plot_logo(X_attr, annotations=hits, start=50)`` drew the whole sequence with each label 50 positions to the left of its characters.
+
+	- ``plot_pwm`` draws the characters of ``alphabet`` and measures information against a uniform background over them. It drew ``ACGT`` for any alphabet of four characters, and raised an ``IndexError`` for longer ones.
+
+	- ``plot_categorical_scatter`` takes ``colors``, which raised an ``UnboundLocalError``.
+
+Dependencies
+------------
+
+	- tangermeme requires torch 2.4, numba 0.60 and pyfaidx 0.7.2.2 or later. The bounds it declared, torch 2.0, numba 0.58 and pyfaidx 0.7.2.1, installed but did not work: ``deep_lift_shap`` raised an ``AttributeError`` for ``torch.nn.RMSNorm``, importing ``tangermeme.annotate`` raised a numba ``TypingError`` from memelite, and importing ``tangermeme.io`` needed ``pkg_resources``, which setuptools no longer ships. ``saturation_mutagenesis`` needs torch 2.5 for its fast path; on 2.4 it warns and computes every edited sequence in full.
+
+Documentation
+-------------
+
+	- The README's ``saliency`` and ``dependency_map`` examples run on the model that its walkthrough defines. They asked for target 267 of a model with two outputs.
+
+ersatz
+------
+
+	- ``insert`` takes every ``start`` from 0 to the length of the sequence. It raised a ``ValueError`` for the last positions, as many as the motif is long, as if the motif replaced characters. A motif given as a string is inserted into sequences on CUDA, which raised a ``RuntimeError``.
+
+kmers
+-----
+
+	- ``gapped_kmers`` works on sequences with fewer distinct gapped k-mers than ``max_gkmers``. It raised a ``SystemError``, or, when a sequence had exactly one, multiplied its value by ``max_gkmers``. Such a row now holds only the gapped k-mers the sequence has.
+	- ``kmers`` and ``gapped_kmers`` take sequences and scores on CUDA, which raised errors. ``kmers`` returns its counts on the device of ``X``.
 
 
 Version 1.7.0
@@ -151,13 +191,6 @@ Documentation
 
 	- The README lists log-softmax among the operations ``deep_lift_shap`` has a rule for.
 
-
-Documentation
--------------
-
-	- The ``dinucleotide_shuffle`` docstring says which sequences it draws from: those with the original's first character, dinucleotide counts and last transition out of each character, which is a subset of all dinucleotide shuffles. ``ACCCACGATGATG`` has 27 shuffles that start with A, and 9 of them are drawn. It said transitions were selected uniformly, which read as covering all of them. The shuffles themselves are unchanged (#27). Thanks @d-laub!
-
-	- The README lists log-softmax among the operations ``deep_lift_shap`` has a rule for.
 
 Version 1.6.0
 =============

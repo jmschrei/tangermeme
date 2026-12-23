@@ -7,6 +7,7 @@ import os
 import json
 import math
 import random
+import inspect
 import warnings
 import functools
 import contextlib
@@ -18,6 +19,9 @@ import pandas
 import torch
 
 from tqdm import tqdm
+
+from ._compat import _preserve_model_state
+from ._compat import _resolve_device
 
 
 class TangermemeWarning(UserWarning):
@@ -236,6 +240,29 @@ def _for_func(X, func):
 		inner = inner.func
 
 	return X if _PACKED_FUNCS.get(id(inner)) is inner else X.to_one_hot()
+
+
+def _hold_model(model, func, *kwargs):
+	"""Return a context that keeps `model` on the device that `func` runs on,
+	so that calling `func` repeatedly does not move it there and back each time.
+
+	`kwargs` are the dictionaries, or None, of arguments `func` will be called
+	with. The model is left alone unless `func` is marked by
+	`_accepts_packed` and takes a `device`: any other may expect it where it is.
+	"""
+
+	kwargs = [kwargs_ or {} for kwargs_ in kwargs]
+	while isinstance(func, functools.partial):
+		kwargs.append(func.keywords)
+		func = func.func
+
+	if (_PACKED_FUNCS.get(id(func)) is not func or
+		"device" not in inspect.signature(func).parameters):
+		return contextlib.nullcontext()
+
+	device = next((kwargs_["device"] for kwargs_ in kwargs
+		if "device" in kwargs_), None)
+	return _preserve_model_state(model, _resolve_device(device))
 
 
 def validate_input(

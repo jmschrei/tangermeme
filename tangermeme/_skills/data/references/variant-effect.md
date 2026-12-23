@@ -22,23 +22,33 @@ returns them as `y_after`.
 ## From a VCF
 
 ```python
-vcf = read_vcf("variants.vcf.gz")                       # POS is 1-based
-snps = vcf[(vcf.REF.str.len() == 1) & (vcf.ALT.str.len() == 1)]
-loci = pandas.DataFrame({"chrom": snps.CHROM, "start": snps.POS - 1, "end": snps.POS})
-X, mask = extract_loci(loci, "genome.fa", in_window=2114, return_mask=True)
-snps = snps[mask.numpy()]
-center = 2114 // 2                                       # the variant base lands here
-idx = {c: i for i, c in enumerate("ACGT")}
-subs = torch.tensor([[i, center, idx[a]] for i, a in enumerate(snps.ALT)])
-y_before, y_after = substitution_effect(model, X, subs)
+X_ref, X_alt, variants = extract_variants("variants.vcf.gz", "genome.fa", in_window=2114)   # tangermeme.io
+y_ref, y_alt = predict(model, X_ref), predict(model, X_alt)
 ```
 
-Check that `X[i, idx[ref], center] == 1` for each row before trusting the
-scores. Indels: the anchor base is `REF[0] == ALT[0]`. A deletion of `D`
-bases after the anchor: window `start=POS-1-center, end=start+2114+D`,
-rows `(i, center + 1 + j)` for `j in range(D)`, `left=False`, so `y_before`
-is the plain centered window. An insertion of `S` after the anchor: rows
-`(i, center + 1, idx[c])` for `c in reversed(S)`, all at one position.
-Report back with `example_to_fasta_coords` (`references/io-loci.md`).
+- One row per alternate allele, each scored on its own: SNVs, MNVs, insertions,
+  deletions, replacements. `X_ref` and `X_alt` go to any `func`; the
+  `*_effect` functions are not needed. A DataFrame with `CHROM`, `POS`
+  (1-based), `REF`, `ALT` works in place of the path.
+- `variants` is the kept rows, multi-allelic ones split, with the input's
+  index: use it, not the input, to label scores.
+- Dropped with one `TangermemeWarning` that counts each reason: symbolic, `*`
+  or `.` ALTs, a chromosome not in the genome (`22` against `chr22` drops
+  everything), a window off the chromosome, an allele longer than half the
+  window, REF not matching the genome. Read it: many mismatches mean the
+  wrong genome build. Nothing kept gives shape `(0, 4, in_window)`.
+- The first REF base is at `in_window // 2`, and the right flank absorbs the
+  length change. **For an indel, `y_alt - y_ref` on a profile or an
+  attribution compares different positions to the right of the variant.** Align first:
+
+```python
+y_alt = align_alleles(y_alt, variants)   # tangermeme.variant_effect; (n, ..., length), one tensor
+delta = y_alt - y_ref                    # NaN at deleted bases and past the end: use torch.nansum
+```
+
+  `start=` is the output column of the first REF base, `length // 2` by
+  default, right when the output is centered in the input. One output per base
+  only, not binned outputs; counts need no alignment.
+
 Scores vary at the 1e-6 level with batch composition on the CPU; that is
 float noise, not dependence.

@@ -10,6 +10,7 @@ from typing import Any
 import numpy
 import torch
 
+from ._annotations import _perturb_annotations
 from .utils import _for_func
 from .utils import _validate_input
 from .utils import PackedSequence
@@ -212,6 +213,9 @@ def ablate_annotations(
 		Additional optional arguments to pass into the `ablate` function. Each
 		tensor in `args` has one row per example in `X`, of which an annotation
 		uses the one of its example, or a single row used for every annotation.
+		When `func` is `predict`, each example is predicted once before
+		ablation, however many annotations it has, and on CUDA the sequences of
+		several annotations share batches.
 
 	
 	Returns
@@ -239,18 +243,13 @@ def ablate_annotations(
 			"got an empty annotations tensor.")
 
 	args = kwargs.pop("args", None)
-	y_befores, y_afters = [], []
 
-	for idx, start, end in annotations:
+	def perturb(i, **kwargs):
+		idx, start, end = annotations[i]
 		args_ = None if args is None else tuple(a[idx:idx+1] if
 			a.shape[0] == X.shape[0] else a for a in args)
-		y_before, y_after = ablate(model, X[idx:idx+1], start=start, end=end,
-			args=args_, **kwargs)
+		return ablate(model, X[idx:idx+1], start=start, end=end, args=args_,
+			**kwargs)
 
-		y_befores.append(y_before)
-		y_afters.append(y_after)
-
-	y_befores = _map_outputs(lambda *y: torch.stack(y), *y_befores)
-	y_afters = _map_outputs(lambda *y: torch.stack(y), *y_afters)
-
-	return PerturbationAnnotationsResult(y_befores=y_befores, y_afters=y_afters)
+	return _perturb_annotations(perturb, model, [int(idx) for idx, _, _ in
+		annotations], kwargs)
