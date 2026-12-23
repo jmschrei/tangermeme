@@ -1,12 +1,14 @@
 # test_screen.py
 # Contact: Jacob Schreiber <jmschreiber91@gmail.com>
 
+import numpy
 import torch
 import pytest
 
 from tangermeme.utils import random_one_hot
 from tangermeme.predict import predict
 from tangermeme.design import screen
+from ..toy_models import Conv
 from ..toy_models import SumModel
 from ..toy_models import SmallDeepSEA
 from numpy.testing import assert_raises
@@ -15,6 +17,14 @@ from numpy.testing import assert_array_almost_equal
 
 torch.manual_seed(0)
 torch.use_deterministic_algorithms(True, warn_only=True)
+
+
+def _draw_ones(shape, random_state):
+	"""Draw sequences whose sum is the seed plus one."""
+
+	X = torch.zeros(shape, dtype=torch.int8)
+	X[:, 0, :random_state+1] = 1
+	return X
 
 
 ###
@@ -134,7 +144,90 @@ def test_screen_no_y(device):
 	X_hat = screen(model, (4, 100), device=device, random_state=0, max_iter=15)
 	y_hat = predict(model, X_hat, device=device)
 
-	assert_array_almost_equal(y_hat, [[-0.085115]])
+	assert_array_almost_equal(y_hat, [[-0.03848]])
+
+	# Iteration i draws its sequences with random_state + i.
+	X = torch.cat([random_one_hot((32, 4, 100), random_state=i)
+		for i in range(15)])
+	y = predict(model, X, device=device)
+	assert torch.equal(X_hat[0], X[y[:, 0].argmax()])
+
+
+def test_screen_no_y_ignores_tol(device):
+	# SumModel's outputs are positive, so their negation is below any
+	# positive tol from the first iteration.
+	X_hat = screen(SumModel(), (1, 10), device=device, random_state=0,
+		max_iter=3, func=_draw_ones)
+	y_hat = predict(SumModel(), X_hat, device=device)
+
+	assert_array_almost_equal(y_hat, [[3]])
+
+
+def test_screen_no_y_3d_output(device):
+	torch.manual_seed(0)
+	model = Conv()
+
+	X_hat = screen(model, (4, 20), device=device, random_state=0, max_iter=2,
+		n_best=3)
+
+	X = torch.cat([random_one_hot((32, 4, 20), random_state=i)
+		for i in range(2)])
+	y = predict(model, X, device=device).mean(dim=(1, 2))
+	assert torch.equal(X_hat, X[y.argsort(descending=True)[:3]])
+
+
+def test_screen_3d_output(device):
+	torch.manual_seed(0)
+	model = Conv()
+
+	X = random_one_hot((32, 4, 20), random_state=0)
+	y = predict(model, X, device=device)
+
+	X_hat = screen(model, (4, 20), y[7:8], device=device, random_state=0,
+		max_iter=1)
+	assert torch.equal(X_hat[0], X[7])
+
+
+def test_screen_ties(device):
+	# Every sequence has the same loss, and the first ones drawn are kept.
+	X_hat = screen(SumModel(), (4, 10), [0, 0, 0, 0], device=device,
+		random_state=0, max_iter=2, n_best=3,
+		loss=lambda y, y_hat: torch.zeros_like(y_hat))
+
+	X = random_one_hot((32, 4, 10), random_state=0)
+	assert torch.equal(X_hat, X[:3])
+
+
+def test_screen_n_best_exceeds_drawn(device):
+	torch.manual_seed(0)
+	model = SmallDeepSEA()
+
+	# max_iter ends the screen first, so everything drawn is returned.
+	X_hat = screen(model, (4, 100), [10], device=device, random_state=0,
+		batch_size=4, max_iter=2, n_best=10)
+	assert X_hat.shape == (8, 4, 100)
+
+	y_hat = predict(model, X_hat, device=device)
+	assert (y_hat[:-1] >= y_hat[1:]).all()
+
+	# tol does not end the screen before n_best sequences are held.
+	X_hat = screen(model, (4, 100), [10], device=device, random_state=0,
+		batch_size=4, tol=1e6, n_best=10)
+	assert X_hat.shape == (10, 4, 100)
+
+
+def test_screen_random_state_object(device):
+	torch.manual_seed(0)
+	model = SmallDeepSEA()
+
+	X_hat = screen(model, (4, 100), [10], device=device, max_iter=3,
+		random_state=numpy.random.RandomState(0))
+
+	random_state = numpy.random.RandomState(0)
+	X = torch.cat([random_one_hot((32, 4, 100), random_state=random_state)
+		for _ in range(3)])
+	y = predict(model, X, device=device)
+	assert torch.equal(X_hat[0], X[y[:, 0].argmax()])
 
 
 @pytest.mark.parametrize("kwargs", [

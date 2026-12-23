@@ -1,6 +1,8 @@
 # test_match.py
 # Contact: Jacob Schreiber <jmschreiber91@gmail.com>
 
+import pathlib
+
 import numpy
 import torch
 import pandas
@@ -9,6 +11,7 @@ import pytest
 from tangermeme.utils import characters
 from tangermeme.utils import one_hot_encode
 from tangermeme.utils import random_one_hot
+from tangermeme.utils import TangermemeWarning
 
 from tangermeme.io import extract_loci
 
@@ -325,6 +328,67 @@ def test_extract_matching_loci_N(max_n_perc, chroms, starts, ends):
 	assert tuple(regions['chrom']) == chroms
 	assert tuple(regions['start']) == starts
 	assert tuple(regions['end']) == ends
+
+
+def test_extract_matching_loci_max_n_perc_boundary():
+	# A locus with exactly max_n_perc unknown characters is kept, as a
+	# background region is. Every window on chr1 has none.
+	kwargs = dict(chroms=['chr1'], in_window=10, out_window=10, random_state=0)
+	regions = extract_matching_loci("tests/data/test.bed", "tests/data/test.fa",
+		max_n_perc=0, **kwargs)
+	regions0 = extract_matching_loci("tests/data/test.bed",
+		"tests/data/test.fa", **kwargs)
+
+	assert len(regions) == 3
+	pandas.testing.assert_frame_equal(regions, regions0)
+
+
+def test_extract_matching_loci_too_few(tmp_path):
+	# Ten 10 bp windows, of which loci cover all but the last two.
+	path = tmp_path / "few.fa"
+	path.write_text(">chr1\n" + "ACGTTGCATC" * 10 + "\n")
+	loci = pandas.DataFrame({'chrom': 'chr1', 'start': range(0, 70, 10),
+		'end': range(10, 80, 10)})
+
+	with pytest.warns(TangermemeWarning, match="Only 2 matching loci were "
+		"found for 7 loci") as record:
+		regions = extract_matching_loci(loci, str(path), in_window=10,
+			out_window=10, random_state=0)
+
+	assert tuple(regions['start']) == (80, 90)
+	assert record[0].filename == __file__
+
+
+@pytest.mark.filterwarnings("error::tangermeme.utils.TangermemeWarning")
+@pytest.mark.parametrize("gc_bin_width", [0.02, 0.03, 0.035, 0.06, 0.6, 1.0])
+def test_extract_matching_loci_gc_bin_width(tmp_path, gc_bin_width):
+	# The highest bin holds a GC content of 1 for any width.
+	path = tmp_path / "gc.fa"
+	path.write_text(">chr1\n" + "G" * 50 + "A" * 50 + "\n")
+	loci = pandas.DataFrame({'chrom': ['chr1'], 'start': [0], 'end': [10]})
+
+	regions = extract_matching_loci(loci, str(path), in_window=10,
+		out_window=10, gc_bin_width=gc_bin_width, random_state=0)
+	assert len(regions) == 1
+	if gc_bin_width < 0.6:
+		assert regions['start'].item() < 50
+
+
+def test_extract_matching_loci_paths_and_headers(tmp_path):
+	# Paths are taken as strings are, and the lines of a BED file that hold no
+	# locus are skipped.
+	kwargs = dict(chroms=['chr1'], in_window=10, out_window=10, random_state=0)
+	regions0 = extract_matching_loci("tests/data/test.bed",
+		"tests/data/test.fa", **kwargs)
+
+	bed = pathlib.Path("tests/data/test.bed")
+	path = tmp_path / "header.bed"
+	path.write_text('track name="x"\nbrowser position chr1:1-9\n# comment\n' +
+		bed.read_text())
+
+	for loci in bed, path, str(path):
+		pandas.testing.assert_frame_equal(regions0, extract_matching_loci(loci,
+			pathlib.Path("tests/data/test.fa"), **kwargs))
 
 
 ###

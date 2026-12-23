@@ -369,6 +369,129 @@ def test_tfmodisco_seqlets_empty():
 	assert_raises(ValueError, tfmodisco_seqlets, torch.zeros(0, 100))
 
 
+def _planted_attributions(n=120, l=400):
+	"""Laplacian noise with four spans of attributions in each example, one in
+	five of them negative."""
+
+	rng = numpy.random.RandomState(2)
+	X = rng.laplace(size=(n, l)).astype(numpy.float32) * 0.05
+	for i in range(n):
+		for start in rng.randint(20, l-40, size=3):
+			sign = 1 if rng.uniform() < 0.8 else -1
+			X[i, start:start+10] += 0.3 * sign * rng.exponential()
+
+	return torch.from_numpy(X)
+
+
+def test_tfmodisco_seqlets_example_order():
+	"""The seqlets called on an example do not depend on where it is in `X`."""
+
+	X = _planted_attributions()
+	columns = ['example_idx', 'start', 'end', 'attribution']
+	expected = tfmodisco_seqlets(X).sort_values(columns[:2])
+	assert len(expected) > 0
+
+	for seed in range(3):
+		idxs = numpy.random.RandomState(seed).permutation(len(X))
+		seqlets = tfmodisco_seqlets(X[idxs])
+		seqlets['example_idx'] = idxs[seqlets['example_idx']]
+		seqlets = seqlets.sort_values(columns[:2])
+
+		assert_array_equal(seqlets[columns].values, expected[columns].values)
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_tfmodisco_seqlets_one_sign(sign):
+	"""Attributions of a single sign call seqlets of that sign, over the
+	spans that were planted."""
+
+	X = _planted_attributions().abs() * sign
+	X[:, 200:210] += 3 * sign
+	seqlets = tfmodisco_seqlets(X)
+
+	assert (numpy.sign(seqlets['attribution']) == sign).all()
+	planted = seqlets[(seqlets['start'] <= 200) & (seqlets['end'] >= 210)]
+	assert set(planted['example_idx']) == set(range(len(X)))
+
+
+def test_tfmodisco_seqlets_no_null_of_one_sign():
+	"""A few negative windows, when the null fit to the attributions has no
+	negative values."""
+
+	X = 1 + _planted_attributions(20) * 0.01
+	X[0, 100:125] = -2
+	seqlets = tfmodisco_seqlets(X)
+
+	negative = seqlets[seqlets['attribution'] < 0]
+	assert set(negative['example_idx']) == {0}
+
+
+@pytest.mark.parametrize("value", [0.0, 0.1, -0.5])
+def test_tfmodisco_seqlets_constant(value):
+	"""No window of a constant input stands out, so no seqlets are called."""
+
+	seqlets = tfmodisco_seqlets(torch.full((3, 107), value))
+
+	assert seqlets.shape == (0, 4)
+	assert dict(seqlets.dtypes) == {'example_idx': numpy.int64,
+		'start': numpy.int64, 'end': numpy.int64, 'attribution': numpy.float64}
+
+
+def test_seqlets_no_deprecated_numpy_calls(X_contrib):
+	"""numpy functions called on tensors depend on a `__array_wrap__`
+	signature that numpy has deprecated."""
+
+	with warnings.catch_warnings():
+		warnings.simplefilter("error", DeprecationWarning)
+		tfmodisco_seqlets(X_contrib)
+		tfmodisco_seqlets(X_contrib, min_passing_frac=0.5, max_passing_frac=0.6)
+		recursive_seqlets(X_contrib)
+
+
+@pytest.mark.parametrize("func", [tfmodisco_seqlets, recursive_seqlets])
+def test_seqlets_device_grad(X_contrib, func, device):
+	"""A tensor on a GPU, or one that requires a gradient, gives the seqlets of
+	the CPU tensor and is not modified."""
+
+	expected = func(X_contrib)
+	assert len(expected) > 0
+
+	X = X_contrib.clone().to(device).requires_grad_()
+	assert_frame_equal(func(X), expected, check_exact=True)
+	assert X.requires_grad and X.device.type == device
+	assert_array_equal(X.detach().cpu(), X_contrib)
+
+
+@pytest.mark.parametrize("func", [tfmodisco_seqlets, recursive_seqlets])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_seqlets_half_precision(X_contrib, func, dtype):
+	"""Half precision tensors give the seqlets of their float32 values."""
+
+	X = (X_contrib * 100).to(dtype)
+	expected = func(X.float())
+
+	assert len(expected) > 0
+	assert_frame_equal(func(X), expected, check_exact=True)
+	if dtype == torch.float16 and func is recursive_seqlets:
+		assert_frame_equal(func(X.numpy()), expected, check_exact=True)
+
+
+@pytest.mark.parametrize("value", [numpy.nan, numpy.inf, -numpy.inf])
+@pytest.mark.parametrize("name", ["X", "X_control"])
+def test_recursive_seqlets_not_finite(X_laplace, X_background, value, name):
+	"""A value that is not finite has no bin."""
+
+	arrays = {'X': X_laplace.copy(), 'X_control': X_background.copy()}
+	arrays[name][1, 3] = value
+	match = "requires {} to be finite; got 1 NaN or infinite".format(name)
+
+	with pytest.raises(ValueError, match=match):
+		recursive_seqlets(**arrays)
+	with pytest.raises(ValueError, match=match):
+		recursive_seqlets(**{key: torch.from_numpy(array)
+			for key, array in arrays.items()})
+
+
 ###
 
 

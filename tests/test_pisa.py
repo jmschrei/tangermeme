@@ -25,6 +25,7 @@ from tangermeme.pisa import pisa
 
 from .toy_models import SumModel
 from .toy_models import ConvBilinear
+from .toy_models import ConvRNN
 from .toy_models import ConvRuleSeq
 from .toy_models import SharedRuleSeq
 from .toy_models import TransformerBlock
@@ -542,6 +543,22 @@ def test_pisa_preserves_model_state(X, device):
 		assert len(getattr(module, "handles", [])) == 0
 		assert len(module._forward_hooks) == 0
 		assert len(module._backward_hooks) == 0
+
+
+@pytest.mark.parametrize("cls", [torch.nn.LSTM, torch.nn.GRU])
+def test_pisa_rnn(X, references, device, cls):
+	torch.manual_seed(0)
+	model = ConvRNN(cls)
+
+	# No rule covers an RNN, so the deltas are large. A `batch_size` of 1 runs
+	# several backward passes over one forward pass.
+	with warnings.catch_warnings():
+		warnings.simplefilter("ignore", category=RuntimeWarning)
+		X_attr = pisa(model, X, references=references, batch_size=1,
+			device=device)
+		X_attr_cpu = pisa(model, X, references=references, device="cpu")
+
+	assert_array_almost_equal(X_attr, X_attr_cpu, 4)
 
 
 def test_pisa_cleans_up_hooks_on_exception(X, device):
@@ -1137,8 +1154,8 @@ def test_pisa_shared_module_cleanup(X):
 	pisa(model, X[:1, :, :12], device='cpu', n_shuffles=1, random_state=0)
 
 	for module in model.modules():
-		for name in ("handles", "_caches", "_fwd_counter", "_bw_idx",
-			"_staged", "input", "output", "left", "right"):
+		for name in ("handles", "_dls_handles", "_caches",
+			"_fwd_counter", "_bw_idx", "_staged", "input", "output", "left", "right"):
 			assert name not in module.__dict__
 
 
@@ -1218,3 +1235,112 @@ def test_pisa_packed_mixed_references(X, device):
 	assert torch.equal(X_attr_packed, X_attr)
 	assert isinstance(refs_packed, torch.Tensor)
 	assert torch.equal(refs_packed, refs)
+
+
+@pytest.mark.parametrize("dtype", [torch.int8, torch.float32, torch.float64])
+@pytest.mark.parametrize("model_dtype", [torch.float32, torch.float64])
+def test_pisa_input_dtypes(X, references, device, dtype, model_dtype):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 3)).to(model_dtype)
+	expected = pisa(model, X.to(model_dtype),
+		references=references.to(model_dtype), device=device)
+
+	X_attr = pisa(model, X.to(dtype), references=references.to(dtype),
+		device=device)
+
+	assert X_attr.dtype == model_dtype
+	assert_array_almost_equal(X_attr, expected, 6)
+
+
+def test_pisa_no_parameters_keeps_dtype(X, references, device):
+	class Weighted(torch.nn.Module):
+		def forward(self, X):
+			return (X * torch.arange(100, device=X.device)).sum(dim=1)[:, :5]
+
+	for dtype in torch.float32, torch.float64:
+		X_attr = pisa(Weighted(), X.to(dtype), references=references.to(dtype),
+			device=device)
+		assert X_attr.dtype == dtype
+
+
+def test_pisa_args_dtype(X, references, device):
+	torch.manual_seed(0)
+	model = FlattenDense(n_outputs=3).double()
+	alpha = torch.tensor([[2.0], [3.0]])
+
+	X_attr = pisa(model, X, args=(alpha,), references=references,
+		device=device)
+	X_attr_ = pisa(model, X.double(), args=(alpha.double(),),
+		references=references.double(), device=device)
+
+	assert_array_almost_equal(X_attr, X_attr_, 6)
+
+
+def test_pisa_no_grad(X, references, device):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 3))
+	expected = pisa(model, X, references=references, device=device)
+
+	with torch.no_grad():
+		X_attr = pisa(model, X, references=references, device=device)
+
+	assert_array_almost_equal(X_attr, expected, 6)
+
+
+def test_pisa_relative_convergence_warning(X, references, device):
+	class FunctionalReLU(torch.nn.Module):
+		def __init__(self, scale):
+			super().__init__()
+			self.conv = torch.nn.Conv1d(4, 8, 7)
+			self.dense = torch.nn.Linear(8 * 94, 40)
+			with torch.no_grad():
+				self.dense.weight *= scale
+
+		def forward(self, X):
+			return self.dense(torch.relu(self.conv(X)).flatten(1))
+
+	# The outputs are too small for the absolute threshold to be reached.
+	torch.manual_seed(0)
+	with pytest.warns(RuntimeWarning, match="no DeepLIFT rule") as record:
+		pisa(FunctionalReLU(1e-4), X, references=references, device=device)
+	assert not any("too high" in str(w.message) for w in record)
+
+	# One warning per example, however many batches its outputs take.
+	assert len(record) == X.shape[0]
+
+	# A model whose operations all have rules raises neither, even where an
+	# output does not differ from the reference.
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, 40))
+	with torch.no_grad():
+		model[-1].weight *= 1e-4
+		model[-1].weight[:35] = 0
+	with warnings.catch_warnings():
+		warnings.simplefilter("error", category=RuntimeWarning)
+		pisa(model, X, references=references, device=device)
+
+
+@pytest.mark.parametrize("n_outputs, batch_size", [(1, 32), (5, 32), (5, 5),
+	(5, 2)])
+def test_pisa_passes(X, references, device, n_outputs, batch_size):
+	torch.manual_seed(0)
+	model = torch.nn.Sequential(torch.nn.Conv1d(4, 8, 7), torch.nn.ReLU(),
+		torch.nn.Flatten(), torch.nn.Linear(8 * 94, n_outputs))
+	expected = pisa(model, X[:1], references=references[:1], batch_size=1,
+		device=device)
+
+	rows, backwards = [], []
+	model[0].register_forward_hook(lambda m, x, y: rows.append(len(y))
+		if y.requires_grad else None)
+	model[0].register_full_backward_hook(lambda *args: backwards.append(1))
+	X_attr = pisa(model, X[:1], references=references[:1],
+		batch_size=batch_size, device=device)
+
+	# One forward pass per reference, with an example-reference pair for each
+	# output that a backward pass explains, and no backward pass beyond those.
+	n_batches = -(-n_outputs // batch_size)
+	assert rows == [2 * min(batch_size, n_outputs)] * 5
+	assert len(backwards) == 5 * n_batches
+	assert_array_almost_equal(X_attr, expected, 4)

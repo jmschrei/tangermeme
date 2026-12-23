@@ -83,7 +83,7 @@ def _laplacian_null(X_sum, num_to_samp=10000, random_state=1234):
 	urand = torch.from_numpy(numpy.random.RandomState(random_state).uniform(
 		size=(num_to_samp, 2)))
 
-	icdf = numpy.log(1 - urand[:, 1])
+	icdf = torch.from_numpy(numpy.log(1 - urand[:, 1].numpy()))
 
 	sampled_vals = torch.where(urand[:, 0] < prob_pos, -icdf / pos_lambda + mu, 
 		mu + icdf / neg_lambda)
@@ -127,6 +127,7 @@ def _iterative_extract_seqlets(X_sum, window_size, flank, suppress):
 	"""
 
 	n, d = X_sum.shape
+	X_sum = X_sum.numpy()
 	seqlets = []
 	for i in range(n):
 		while True:
@@ -164,7 +165,9 @@ def _isotonic_thresholds(values, null_values, increasing, target_fdr,
 	Parameters
 	----------
 	values: torch.Tensor, shape=(-1,)
-		Sampled attribution window sums from the real data.
+		Sampled attribution window sums from the real data, sorted from the
+		weakest to the strongest: ascending if `increasing`, else descending.
+		The first one that passes the FDR threshold is returned.
 
 	null_values: torch.Tensor, shape=(-1,)
 		Sampled values from the Laplacian distribution that represents the null
@@ -190,6 +193,10 @@ def _isotonic_thresholds(values, null_values, increasing, target_fdr,
 	"""
 
 	n1, n2 = len(values), len(null_values)
+
+	# With no null values on this side, every value passes.
+	if n2 == 0:
+		return values[0].item()
 
 	X = torch.cat([values, null_values], axis=0).cpu()
 	y = torch.cat([torch.ones(n1), torch.zeros(n2)], axis=0)
@@ -288,41 +295,55 @@ def tfmodisco_seqlets(
 	"""
 
 	_validate_input(X_attr, "X_attr", shape=(-1, -1))
+	X_attr = X_attr.detach().cpu()
+	if X_attr.dtype in (torch.float16, torch.bfloat16):
+		X_attr = X_attr.type(torch.float32)
 
 	if X_attr.shape[0] == 0 or X_attr.shape[1] == 0:
 		raise ValueError("tfmodisco_seqlets requires X_attr to be non-empty; "
 			"got X_attr with shape {}.".format(tuple(X_attr.shape)))
 
+	names = 'example_idx', 'start', 'end', 'attribution'
 	suppress = int(0.5*window_size) + flank
 
 	X_sum = X_attr.unfold(-1, window_size, 1).sum(dim=-1)
+
+	# No window stands out when all of them are equal, and no null fits them.
+	if X_attr.min() == X_attr.max() or X_sum.min() == X_sum.max():
+		return pandas.DataFrame([], columns=names).astype(numpy.int64).astype(
+			{'attribution': numpy.float64})
+
 	values = X_sum.flatten()
 	if len(values) > 1000000:
 		values = torch.from_numpy(numpy.random.RandomState(1234).choice(
 			a=values, size=1000000, replace=False))
 	
-	pos_values = values[values >= 0]
-	neg_values = values[values < 0]
+	pos_values = torch.sort(values[values >= 0]).values
+	neg_values = torch.sort(values[values < 0], descending=True).values
 	pos_null_values, neg_null_values = _laplacian_null(X_sum)
 
-	pos_threshold = _isotonic_thresholds(pos_values, pos_null_values, 
-		increasing=True, target_fdr=target_fdr)
-	neg_threshold = _isotonic_thresholds(neg_values, neg_null_values,
-		increasing=False, target_fdr=target_fdr)
+	# A sign that no window has calls no seqlets.
+	pos_threshold, neg_threshold = numpy.inf, -numpy.inf
+	if len(pos_values) > 0:
+		pos_threshold = _isotonic_thresholds(pos_values, pos_null_values,
+			increasing=True, target_fdr=target_fdr)
+	if len(neg_values) > 0:
+		neg_threshold = _isotonic_thresholds(neg_values, neg_null_values,
+			increasing=False, target_fdr=target_fdr)
 
 	values = torch.cat([pos_values, neg_values])
 	frac_passing = (sum(values >= pos_threshold) + 
 		sum(values <= neg_threshold)) / len(values)
 
 	if frac_passing < min_passing_frac:
-		pos_threshold = torch.quantile(torch.abs(values), q=1-min_passing_frac) 
+		pos_threshold = torch.quantile(torch.abs(values), q=1-min_passing_frac).item()
 		neg_threshold = -pos_threshold
 
 	if frac_passing > max_passing_frac:
-		pos_threshold = torch.quantile(torch.abs(values), q=1-max_passing_frac) 
+		pos_threshold = torch.quantile(torch.abs(values), q=1-max_passing_frac).item()
 		neg_threshold = -pos_threshold
 
-	distribution = torch.sort(torch.abs(X_sum.flatten()))[0]
+	distribution = torch.sort(torch.abs(X_sum.flatten()))[0].numpy()
 
 	transformed_pos_threshold = numpy.sign(pos_threshold) * numpy.searchsorted(
 		distribution, v=abs(pos_threshold)) / len(distribution)
@@ -331,7 +352,7 @@ def tfmodisco_seqlets(
 
 	idxs = (X_sum >= pos_threshold) | (X_sum <= neg_threshold)
 
-	X_sum[idxs] = numpy.abs(X_sum[idxs])
+	X_sum[idxs] = torch.abs(X_sum[idxs])
 	X_sum[~idxs] = -numpy.inf
 
 	if flank > 0:
@@ -357,7 +378,6 @@ def tfmodisco_seqlets(
 		seqlet = example_id, start.item(), end.item(), attr
 		seqlets_.append(seqlet)
 
-	names = 'example_idx', 'start', 'end', 'attribution'
 	return pandas.DataFrame(seqlets_, columns=names)
 
 
@@ -1457,9 +1477,14 @@ def _recursive_seqlet_counts_dense(X, rcdfs, xmin, bin_width, thresholds,
 
 
 def _as_attributions(X, name, dtype=None):
-	"""Convert a tensor or array of attributions to a non-empty numpy array."""
+	"""Convert a tensor or array of attributions to a non-empty numpy array of
+	finite values, with half precision, which numba does not take, as float32.
+	"""
 
 	if isinstance(X, torch.Tensor):
+		X = X.detach().cpu()
+		if X.dtype == torch.bfloat16:
+			X = X.type(torch.float32)
 		X = X.numpy()
 	elif not isinstance(X, numpy.ndarray):
 		raise ValueError("`{}` must be either a torch.Tensor or "
@@ -1468,6 +1493,14 @@ def _as_attributions(X, name, dtype=None):
 	if X.size == 0:
 		raise ValueError("recursive_seqlets requires {} to be non-empty; got "
 			"{} with shape {}.".format(name, name, tuple(X.shape)))
+
+	finite = numpy.isfinite(X)
+	if not finite.all():
+		raise ValueError("recursive_seqlets requires {} to be finite; got {} "
+			"NaN or infinite value(s).".format(name, X.size - finite.sum()))
+
+	if X.dtype == numpy.float16:
+		X = X.astype(numpy.float32)
 
 	if dtype is not None:
 		X = X.astype(dtype, copy=False)
@@ -1666,7 +1699,7 @@ def recursive_seqlets(
 		Attributions for each position in each example. The identity of the
 		characters is not relevant for seqlet calling, so this should be the
 		"projected" attributions, i.e., the attribution of the observed
-		characters.
+		characters. A NaN or infinite value raises a ValueError.
 
 	threshold: float, optional
 		The p-value threshold for calling seqlets. All positions within the
