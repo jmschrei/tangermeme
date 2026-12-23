@@ -19,6 +19,8 @@ io
 ablate, marginalize and space
 -----------------------------
 
+	- ``ablate_annotations`` and ``marginalize_annotations`` with ``predict``, the default ``func``, predict the original sequences once rather than once per annotation, and on CUDA they put the sequences of several annotations in one batch. A model that is random in evaluation mode therefore gives annotations of one example the same ``y_befores``, and float32 outputs on CUDA can differ in the last digits. Any other ``func`` is called for each annotation as before, since it can draw random numbers, as ``deep_lift_shap`` does.
+	- ``ablate_annotations``, ``marginalize_annotations`` and ``space`` keep the model on the device for the whole call when ``func`` is a tangermeme function. A model on the CPU was moved to the GPU and back for every inner call.
 	- ``ablate_annotations`` takes ``args`` with a row for each example in ``X`` and gives each annotation the row of its example. It passed every row with a single example, which raised a ``ValueError`` when ``X`` had more than one.
 	- ``ablate``, ``ablate_annotations``, ``marginalize_annotations`` and ``space`` take a ``func`` that returns an entry per model output inside each of its own outputs, such as ``saturation_mutagenesis`` with ``raw_outputs=True`` on a model with several outputs, which raised an ``AttributeError`` or a ``TypeError``.
 
