@@ -188,13 +188,17 @@ def substitution_effect(
 	additional_func_kwargs = dict(additional_func_kwargs or {})
 
 	if isinstance(X, PackedSequence):
-		substitutions_ = substitutions.long().cpu()
+		if ((idx < 0) | (idx >= X.shape[0])).any():
+			raise IndexError("substitution_effect got an example_idx that is "
+				"out of bounds for X with {} examples.".format(X.shape[0]))
+
+		idx, pos = idx.cpu(), pos.cpu()
+		char = substitutions[:, 2].cpu().to(torch.uint8)
 
 		def substitute_codes(codes, rows):
 			start, stop = rows.start, rows.start + codes.shape[0]
-			rows_ = substitutions_[(substitutions_[:, 0] >= start) &
-				(substitutions_[:, 0] < stop)]
-			codes[rows_[:, 0] - start, rows_[:, 1]] = rows_[:, 2].to(torch.uint8)
+			keep = (idx >= start) & (idx < stop)
+			codes[idx[keep] - start, pos[keep]] = char[keep]
 			return codes
 
 		X_var = _map_rows(X, substitute_codes, X.shape[-1], X.alphabet)

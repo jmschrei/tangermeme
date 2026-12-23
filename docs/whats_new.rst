@@ -48,6 +48,7 @@ variant_effect
 --------------
 
 	- ``substitution_effect`` raises its ``ValueError`` for duplicate substitutions when a negative index names the same position as another row, which gave the model a column with two bases.
+	- ``substitution_effect`` applies a substitution with a negative ``example_idx`` to a ``PackedSequence``, as it does to a tensor, and raises an ``IndexError`` for one out of range. Both were ignored, so ``y_after`` equaled ``y_before``.
 
 deep_lift_shap, pisa and saliency
 ---------------------------------
