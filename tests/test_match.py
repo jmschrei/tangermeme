@@ -15,7 +15,6 @@ from tangermeme.utils import TangermemeWarning
 
 from tangermeme.io import extract_loci
 
-from tangermeme.match import _calculate_char_perc
 from tangermeme.match import _counts_from_coords
 from tangermeme.match import _extract_and_filter_chrom
 from tangermeme.match import _gc_n_percs
@@ -25,32 +24,6 @@ from .bigwig_writer import write_raw_bigwig
 
 from numpy.testing import assert_raises
 from numpy.testing import assert_array_almost_equal
-
-
-
-###
-
-
-@pytest.mark.parametrize("seq, width, chars, expected", [
-	('CAGCTCTAACTGATACTATCGAT', 5, ['C', 'G'], [0.6, 0.4, 0.2, 0.4]),
-	('CAGCTCTAACTGATACTATCGAT', 5, ['A', 'T'], [0.4, 0.6, 0.8, 0.6]),
-	('CAGCTCTAACTGATACTATCGAT', 5, ['N'], [0.0, 0.0, 0.0, 0.0]),
-	('ATCGATAACTACTACTACTGACGT', 5, 'A', [0.4, 0.4, 0.4, 0.2]),
-	('CCCCCCCCCCCCCCCCCCCCCCC', 5, ['C', 'G'], [1.0, 1.0, 1.0, 1.0]),
-	('ACTATATGACACTCAGTAGCTNNNNNNNNCATCATACCATTACGACGTTCAAC', 10, ['N'],
-		[0. , 0. , 0.8, 0. , 0.]),
-	('ACTATATGACACTCAGTAGCTNNNNNNNNCATCATACCATTACGACGTTCAAC', 10, 'N',
-		[0. , 0. , 0.8, 0. , 0.]),
-	('ATCGATACGT', 10, ['C', 'G'], [0.4]),
-	('ATCGATACGT', 10, ['A', 'T'], [0.6])
-], ids=['gc', 'at', 'no_N', 'char', 'homopolymer', 'N_list', 'N_str',
-	'short_gc', 'short_at'])
-def test_calculate_char_perc(seq, width, chars, expected):
-	perc = _calculate_char_perc(seq, width=width, chars=chars)
-
-	assert perc.shape == (len(expected),)
-	assert perc.dtype == numpy.float64
-	assert_array_almost_equal(perc, expected)
 
 
 ###

@@ -14,7 +14,6 @@ from .utils import _hold_model
 from .utils import _validate_input
 from .utils import PackedSequence
 from .utils import _cast_as_tensor
-from .utils import one_hot_encode
 
 from .ersatz import multisubstitute
 from .predict import predict

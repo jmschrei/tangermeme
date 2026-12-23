@@ -184,7 +184,6 @@ def greedy_marginalize(
 
 	loss_prev = loss(torch.zeros_like(y[:, output_mask]), 
 		y[:, output_mask]).mean()
-	loss_orig = loss_prev
 
 	if verbose:
 		print(("Iteration 0 -- Loss: {:4.4}, Improvement: N/A, Idx: N/A, " +

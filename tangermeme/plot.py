@@ -420,9 +420,8 @@ def plot_logo(
 
 			#determine label text size and line width according to figure size
 			bbox = ax.get_position()
-			fig_width, fig_height = ax.get_figure().get_size_inches()
+			fig_width, _ = ax.get_figure().get_size_inches()
 			width_in = bbox.width * fig_width
-			height_in = bbox.height * fig_height
 			labelsize=width_in*1.1
 			linewidth = width_in*0.25
 

@@ -150,7 +150,6 @@ def _fast_extract_gkmers(X, min_k, max_k, max_gap, max_len, max_entries):
 						if (position - last_position) > max_gap:
 							continue
 
-						diff = int(position - last_position - 1)
 						length = int(position - start_position)
 
 						new_gkmer_hash = gkmer_hash + (base+1) * (5 ** length)
