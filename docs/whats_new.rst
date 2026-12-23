@@ -113,6 +113,10 @@ seqlet
 
 	- Both seqlet callers take tensors on a CUDA device, tensors that require a gradient, and float16 and bfloat16 tensors, which raised errors. Neither calls numpy functions on tensors, which gave a ``DeprecationWarning`` about ``__array_wrap__`` with numpy 2.
 
+	- ``recursive_seqlets`` keeps its compiled kernels on disk, as the other numba functions do, so the first call of every process after the first takes 0.02 s where it took 4.9 s. ``import tangermeme.seqlet`` takes 1.0 s where it took 1.3 s, as scikit-learn is imported by the first call of ``tfmodisco_seqlets``. The seqlets are the same.
+
+	- ``tfmodisco_seqlets`` is 13 times faster on 100 sequences of 2,114 bp and 7 times faster on 1,000, at one CPU thread. The seqlets are the same.
+
 plot
 ----
 

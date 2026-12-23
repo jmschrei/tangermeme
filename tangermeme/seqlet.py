@@ -21,8 +21,6 @@ from .utils import _validate_input
 from .utils import characters
 from .utils import TangermemeWarning
 
-from sklearn.isotonic import IsotonicRegression
-
 
 def _laplacian_null(X_sum, num_to_samp=10000, random_state=1234):
 	"""An internal function for calculating a null distribution.
@@ -192,6 +190,10 @@ def _isotonic_thresholds(values, null_values, increasing, target_fdr,
 		sums to separate seqlets from background given the FDR threshold.
 	"""
 
+	# scikit-learn is imported here because it takes 0.4 s, and only
+	# tfmodisco_seqlets needs it.
+	from sklearn.isotonic import IsotonicRegression
+
 	n1, n2 = len(values), len(null_values)
 
 	# With no null values on this side, every value passes.
@@ -332,8 +334,8 @@ def tfmodisco_seqlets(
 			increasing=False, target_fdr=target_fdr)
 
 	values = torch.cat([pos_values, neg_values])
-	frac_passing = (sum(values >= pos_threshold) + 
-		sum(values <= neg_threshold)) / len(values)
+	frac_passing = (torch.sum(values >= pos_threshold) +
+		torch.sum(values <= neg_threshold)) / len(values)
 
 	if frac_passing < min_passing_frac:
 		pos_threshold = torch.quantile(torch.abs(values), q=1-min_passing_frac).item()
@@ -432,7 +434,7 @@ def _float64_ptr(typingctx, arr, o):
 	return types.CPointer(types.float64)(arr, o), codegen
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_null_bins(x, xmin, bin_width, n_bins, x_bin):
 	"""Write to `x_bin` the place of each value of `x` in the null's split
 	histogram: its bin, clamped to the end bins as in _recursive_seqlet_bins,
@@ -444,7 +446,7 @@ def _recursive_seqlet_null_bins(x, xmin, bin_width, n_bins, x_bin):
 		x_bin[j] = min(max(b, 0), n_bins - 1) + (j & (_NULL_SPLIT - 1)) * n_bins
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_null(values, xmin, bin_width, max_seqlet_len=25,
 	n_bins=1000):
 	"""An internal function building the null distributions of span sums.
@@ -621,7 +623,7 @@ def _recursive_seqlet_null(values, xmin, bin_width, max_seqlet_len=25,
 	return rcdfs
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _sort_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
 	"""Sort cand_p[:m] in increasing order, moving cand_k[:m] with it.
 
@@ -685,7 +687,7 @@ def _sort_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
 			cand_k[c] = src_k[c]
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _sort_finite_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
 	"""Sort cand_p[:m] as _sort_candidates does, for values with no NaN.
 
@@ -805,7 +807,7 @@ def _sort_finite_candidates(cand_p, cand_k, m, tmp_p, tmp_k):
 		width *= 2
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_sparse(rcdfs, min_seqlet_len, max_seqlet_len, n_bins):
 	"""Whether the decoders may build, for each length, only the entries whose
 	triangle can still be below the threshold (_recursive_seqlet_shortest and
@@ -835,7 +837,7 @@ def _recursive_seqlet_sparse(rcdfs, min_seqlet_len, max_seqlet_len, n_bins):
 	return not nan
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_bins(x, xmin, bin_width, n_bins, x_bin):
 	"""Write the bin of each value of `x` to `x_bin`, placing values outside
 	the range of the bins in the end bins. A loop of its own, over one row,
@@ -848,7 +850,7 @@ def _recursive_seqlet_bins(x, xmin, bin_width, n_bins, x_bin):
 		x_bin[j] = min(max(b, 0), n_bins - 1)
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_shortest(X_bin_csum, rcdfs, seqlet_len, threshold,
 	k_, p_, q_):
 	"""Write the entries of the shortest length decoded, `seqlet_len` (at
@@ -873,7 +875,7 @@ def _recursive_seqlet_shortest(X_bin_csum, rcdfs, seqlet_len, threshold,
 	return m
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_longer(X_bin_csum, rcdfs, seqlet_len, threshold,
 	prev_k, prev_p, prev_q, m_prev, k_, p_, q_):
 	"""Write the entries of length `seqlet_len` whose triangle is below
@@ -904,7 +906,7 @@ def _recursive_seqlet_longer(X_bin_csum, rcdfs, seqlet_len, threshold,
 	return m
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _grown(a, size):
 	"""A new array of `size` entries whose first len(a) entries are a's."""
 
@@ -914,7 +916,7 @@ def _grown(a, size):
 	return b
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_decode_fields(X, rcdfs, xmin, bin_width, threshold=0.01,
 	min_seqlet_len=4, max_seqlet_len=25, additional_flanks=0, n_bins=1000):
 	"""An internal function calling seqlets given the null distributions.
@@ -1061,7 +1063,7 @@ def _recursive_seqlet_decode(X, rcdfs, xmin, bin_width, threshold=0.01,
 	return list(zip(*[field.tolist() for field in fields]))
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_decode_dense(X, rcdfs, xmin, bin_width, threshold=0.01,
 	min_seqlet_len=4, max_seqlet_len=25, additional_flanks=0, n_bins=1000):
 	"""_recursive_seqlet_decode_fields, building the full matrices of
@@ -1202,7 +1204,7 @@ def _recursive_seqlet_decode_dense(X, rcdfs, xmin, bin_width, threshold=0.01,
 		seqlet_end[:n_seqlets], seqlet_attr[:n_seqlets], seqlet_p[:n_seqlets])
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_counts(X, rcdfs, xmin, bin_width, thresholds,
 	min_seqlet_len=4, max_seqlet_len=25, n_bins=1000):
 	"""Count the seqlets `_recursive_seqlet_decode` calls on each row of `X`
@@ -1329,7 +1331,7 @@ def _recursive_seqlet_counts(X, rcdfs, xmin, bin_width, thresholds,
 	return counts
 
 
-@numba.njit
+@numba.njit(cache=True)
 def _recursive_seqlet_counts_dense(X, rcdfs, xmin, bin_width, thresholds,
 	min_seqlet_len=4, max_seqlet_len=25, n_bins=1000):
 	"""_recursive_seqlet_counts, building the full matrices of p-values and
