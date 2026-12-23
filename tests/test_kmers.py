@@ -1,6 +1,7 @@
 # test_kmers.py
 # Contact: Jacob Schreiber <jmschreiber91@gmail.com>
 
+import warnings
 import numpy
 import scipy
 import torch
@@ -299,3 +300,32 @@ def test_gapped_kmers_keeps_torch_threads():
 		"from tangermeme.utils import random_one_hot\n"
 		"from tangermeme.kmers import gapped_kmers\n"
 		"gapped_kmers(random_one_hot((8, 4, 100), random_state=0))\n") == 1
+
+
+def test_gapped_kmers_scores_requires_grad():
+	X = random_one_hot((3, 4, 40), random_state=0)
+	torch.manual_seed(0)
+	scores = torch.randn(3, 40)
+
+	with warnings.catch_warnings():
+		warnings.simplefilter("error")
+		expected = gapped_kmers(X, scores=scores, max_pos=20)
+		result = gapped_kmers(X, scores=scores.requires_grad_(), max_pos=20)
+
+	assert (result != expected).nnz == 0
+
+
+def test_gapped_kmers_tied_scores():
+	# Which of several tied positions are kept is numpy's choice, not torch's.
+	X = random_one_hot((2, 4, 60), random_state=0)
+	torch.manual_seed(0)
+	scores = torch.randint(-2, 3, (2, 60)).float()
+
+	X_gkmers = gapped_kmers(X, scores=scores, max_pos=20, max_len=6, max_k=5)
+
+	assert X_gkmers.indptr.tolist() == [0, 8, 18]
+	assert X_gkmers.indices.tolist() == [1508, 1551, 2566, 5102, 6454, 6508,
+		7758, 9888, 309, 2006, 2759, 2901, 6509, 6554, 6559, 9009, 12631,
+		14506]
+	assert_array_almost_equal(X_gkmers.data, [2.0, 2.0, 1.5, 1.75, 2.0, 2.0,
+		2.0, 1.75, 1.75, 2.0, 1.75, 2.0, 2.0, 1.75, 1.8, 1.8, 2.0, 2.0], 4)
