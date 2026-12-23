@@ -67,6 +67,10 @@ deep_lift_shap, pisa and saliency
 
 	- ``deep_lift_shap``, ``pisa`` and ``saliency`` run on a CUDA device for a model with a ``torch.nn.LSTM``, ``torch.nn.GRU`` or ``torch.nn.RNN``, where they raised ``RuntimeError: cudnn RNN backward can only be called in training mode``. ``deep_lift_shap`` and ``pisa`` have no rule for these layers, so they treat them as linear and the attributions do not sum to the change in output.
 
+	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.Hardtanh``, ``Hardsigmoid``, ``Hardswish``, ``Hardshrink``, ``Tanhshrink``, ``Softsign`` and ``Threshold``. They were treated as linear, with a convergence warning, so attributions for models that use them change.
+
+	- ``deep_lift_shap`` and ``pisa`` give a subclass of a module that has a rule, such as a ``torch.nn.ReLU`` of the user's own, the rule of its closest parent. It raised a ``KeyError``.
+
 saturation_mutagenesis
 ----------------------
 
