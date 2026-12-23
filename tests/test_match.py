@@ -18,6 +18,7 @@ from tangermeme.io import extract_loci
 from tangermeme.match import _calculate_char_perc
 from tangermeme.match import _counts_from_coords
 from tangermeme.match import _extract_and_filter_chrom
+from tangermeme.match import _gc_n_percs
 from tangermeme.match import extract_matching_loci
 
 from .bigwig_writer import write_raw_bigwig
@@ -105,6 +106,36 @@ def test_extract_and_filter_chrom(chrom, in_window, max_n_perc, expected):
 
 	assert isinstance(regions, dict)
 	assert regions == expected
+
+
+@pytest.mark.parametrize("chunk", [1, 100, 10 ** 6])
+def test_gc_n_percs(tmp_path, monkeypatch, chunk):
+	# The fractions are bitwise those of counting the characters of each
+	# upper-cased window, for lower case and characters other than ACGTN, and
+	# with either kind of line end.
+	monkeypatch.setattr("tangermeme.utils._CHUNK_POSITIONS", chunk)
+	rng = numpy.random.RandomState(0)
+	sequences = {chrom: ''.join(rng.choice(list('ACGTNacgtnRYk*-'), length))
+		for chrom, length in (('a', 500), ('b', 301))}
+
+	chroms = rng.choice(['a', 'b'], 60).tolist()
+	starts = [rng.randint(0, len(sequences[chrom]) - 36) for chrom in chroms]
+	windows = [sequences[chrom][start:start+37].upper() for chrom, start in
+		zip(chroms, starts)]
+
+	for end in '\n', '\r\n':
+		path = tmp_path / "{}.fa".format(len(end))
+		path.write_bytes(''.join('>' + chrom + end + ''.join(
+			sequence[i:i+50] + end for i in range(0, len(sequence), 50))
+			for chrom, sequence in sequences.items()).encode())
+
+		gc, n = _gc_n_percs(str(path), chroms, starts, 37)
+		assert gc.tolist() == [(w.count('G') + w.count('C')) / 37 for w in
+			windows]
+		assert n.tolist() == [w.count('N') / 37 for w in windows]
+
+	gc, n = _gc_n_percs(str(path), [], [], 37)
+	assert gc.shape == n.shape == (0,)
 
 
 def test_extract_and_filter_chrom_gc_content():
@@ -434,6 +465,29 @@ def test_extract_matching_loci_chroms_none():
 # and chr6 with a NaN and an infinite interval. Expected values are float64
 # sums of the bases written, skipping the bases without a value.
 ##
+
+
+@pytest.mark.parametrize("chunk", [1, 50, 10 ** 6])
+def test_extract_and_filter_chrom_signal_bitwise(tmp_path, monkeypatch, chunk):
+	# Each window's signal is the float64 sum of its middle out_window bases.
+	# The values span more than 2**29, so that sum depends on the order, and a
+	# window is kept at a threshold of exactly its sum and not just below it.
+	import figwig
+
+	monkeypatch.setattr("tangermeme.utils._CHUNK_POSITIONS", chunk)
+	rng = numpy.random.RandomState(3)
+	track = (rng.choice([-1, 1], size=280) * 10 ** rng.uniform(-12, 12,
+		size=280)).astype(numpy.float32)
+	path = str(tmp_path / "wide.bw")
+	figwig.write_bigwig(path, {'chr1': 280}, 'chr1', [0], track[None])
+
+	for i in range(7):
+		total = numpy.sum(track[i*40+5:i*40+35].astype(numpy.float64))
+		for threshold, kept in ((total, True), (numpy.nextafter(total,
+			-numpy.inf), False)):
+			regions = _extract_and_filter_chrom("tests/data/test.fa", "chr1",
+				40, 30, bigwig=path, signal_threshold=threshold)
+			assert (i in sum(regions.values(), [])) == kept
 
 
 @pytest.fixture(scope="module")

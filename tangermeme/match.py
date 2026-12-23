@@ -18,10 +18,13 @@ import pyfaidx
 import figwig
 
 from tqdm import tqdm
+from tqdm import trange
 from scipy.stats import ks_2samp
 from joblib import Parallel, delayed
 
 from .io import _read_bed
+from .io import _read_fasta_windows
+from .utils import _chunk_rows
 from .utils import TangermemeWarning
 
 
@@ -103,59 +106,51 @@ def _perc_generator(sequences, chars):
 	Returns a generator of these percentages."""
 	return (sum(seq.count(c) for c in chars) / len(seq) for seq in sequences)
 
-def _char_perc_from_coords(fasta, coords, chars, num_regions=-1, buffer=False, verbose=False):
-	"""This method will take in a `fasta` file and return the percentage of `chars`
-	in the sequences extracted from the fasta file and defined by the list of `coords`.
-	This is usually used to calculate GC percentage but can also be used to calculate
-	the percentage of N's.
+# Every ASCII character that is not counted, in either case.
+_NOT_GCN = [char for char in map(chr, range(128)) if char.upper() not in "GCN"]
+
+def _gc_n_percs(fasta, chroms, starts, width, verbose=False):
+	"""The fraction of G or C, and of N, in windows of a FASTA file.
+
+	The windows are encoded together, a chunk at a time, in either case. Every
+	other character counts towards neither fraction but does towards the width.
 
 	Parameters
 	----------
 	fasta: str
 		The path to a fasta file, usually a reference genome.
 
-	coords: list, tuple or generator of such
-		iterable of tuples formatted like (chr, start, end),
-		where `chr` is a string and `start` and `end` are integers.
+	chroms: list of str
+		The chromosome of each window.
 
-	chars: iterable, such as set, list, tuple or str
-		The characters to look for in the sequences bounded by `coords`.
-		The function returns the percentage of these characters found in
-		each sequence.
+	starts: numpy.ndarray of int, shape=(len(chroms),)
+		The start of each window, which must lie within its chromosome.
 
-	num_regions: int, optional
-		The number of regions given by coords, i.e. the length of coords.
-		Used for efficient construction of the output numpy array, in case
-		coords is given as a generator. If set to -1, the number or regions
-		will automatically be inferred. Default is -1.
-
-	buffer: bool, optional
-		Whether to load the entire chromosomal sequence into memory and
-		and extract the sequences as slices of the entire chromosome.
-		Should only be set to true if there are many regions
-		on the same chromosome, such as when calculating GC content for
-		an entire chromosome. It is not recommend to use buffering if
-		calculating char percentages for only peak regions, but if done
-		anyway for some reason, the peaks should be sorted by chromosome.
-		If set to false, will instead only load the sequence for a single
-		region at a time into memory. Default is False.
+	width: int
+		The width of every window.
 
 	verbose: bool, optional
-		Whether to display a progress bar.
+		Whether to display a progress bar. Default is False.
 
 	Returns
 	-------
-	perc: numpy.ndarray, shape=(len(list(coords)), )
+	gc_percs, n_percs: numpy.ndarray, dtype=float64, shape=(len(chroms),)
+		The two fractions of each window.
 	"""
-	desc = "Getting %s percentages" % ''.join(chars)
 
-	with pyfaidx.Fasta(fasta) as genome_stream:
-		generator = _sequence_generator(coords, genome_stream, buffer=buffer)
-		generator = _perc_generator(generator, chars)
-		generator = tqdm(generator, disable=not verbose, desc=desc)
-		perc = numpy.fromiter(generator, dtype=float, count=num_regions)
+	counts = numpy.empty((len(chroms), 3), dtype=numpy.int64)
+	codes, names = pandas.factorize(numpy.array(chroms, dtype=object))
+	starts = numpy.asarray(starts, dtype=numpy.int64)
+	step = _chunk_rows(width)
 
-	return perc
+	with pyfaidx.Fasta(fasta) as genome:
+		for i in trange(0, len(chroms), step, disable=not verbose,
+			desc="Getting GC and N percentages"):
+			X = _read_fasta_windows(genome, (codes[i:i+step], starts[i:i+step]),
+				width, ['G', 'C', 'N'], _NOT_GCN, names=names)
+			counts[i:i+step] = X.sum(axis=-1, dtype=numpy.int64)
+
+	return (counts[:, 0] + counts[:, 1]) / width, counts[:, 2] / width
 
 def _counts_from_coords(bigwig, coords):
 	"""An internal function returning the summed signal in each region of `coords`
@@ -298,11 +293,10 @@ def _extract_and_filter_chrom(fasta, chrom, in_window, out_window,
 	"""
 
 	with pyfaidx.Fasta(fasta) as f:
-		sequence = f[chrom][:].seq.upper()
+		starts = numpy.arange(len(f[chrom]) // in_window) * in_window
 
-	gc_perc = _calculate_char_perc(sequence, in_window, 'GC')
-	n_perc = _calculate_char_perc(sequence, in_window, 'N')
-	del sequence
+	gc_perc, n_perc = _gc_n_percs(fasta, [chrom] * len(starts), starts,
+		in_window)
 
 	idxs = n_perc <= max_n_perc
 
@@ -317,14 +311,13 @@ def _extract_and_filter_chrom(fasta, chrom, in_window, out_window,
 		# The bases of the windows of the FASTA's chromosome, NaN where the
 		# bigwig has no value or a NaN value, and past the end of its
 		# chromosome, which may be shorter or longer than the FASTA's.
-		values = numpy.full(len(gc_perc) * in_window, numpy.nan)
-		if len(gc_perc) > 0:
-			values = reader.read(chrom, [0], len(gc_perc) * in_window,
-				missing=numpy.nan)[0].astype(numpy.float64)
-
-		values = values.reshape(-1, in_window)
-		values = values[:, left_flank:left_flank + out_window]
-		values = numpy.nansum(values, axis=-1)
+		values = numpy.empty(len(starts))
+		step = _chunk_rows(out_window)
+		for i in range(0, len(starts), step):
+			values_ = reader.read(chrom, starts[i:i+step] + left_flank,
+				out_window, missing=numpy.nan)
+			values[i:i+step] = numpy.nansum(values_.astype(numpy.float64),
+				axis=-1)
 
 		idxs = idxs & (values <= signal_threshold)
 
@@ -469,7 +462,6 @@ def extract_matching_loci(
 	
 	coords = _loci_coords_generator(loci, max(in_window, out_window))
 	coords = list(_valid_generator(coords, chrom_sizes))
-	num_regions = len(coords)
 
 	threshold = None
 	if bigwig is not None:
@@ -479,8 +471,8 @@ def extract_matching_loci(
 		threshold = robust_min * signal_beta
 
 	coords = list(_resize_coords_generator(coords, in_window))
-	loci_n = _char_perc_from_coords(fasta, coords, 'N', num_regions, buffer=False, verbose=verbose)
-	loci_gc = _char_perc_from_coords(fasta, coords, 'GC', num_regions, buffer=False, verbose=verbose)
+	loci_gc, loci_n = _gc_n_percs(fasta, [chrom for chrom, _, _ in coords],
+		[start for _, start, _ in coords], in_window, verbose=verbose)
 	loci_gc = loci_gc[loci_n <= max_n_perc]
 
 	loci_gc = ((loci_gc + gc_bin_width / 2.) // gc_bin_width).astype(int)
