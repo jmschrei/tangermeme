@@ -994,13 +994,17 @@ wheels = [
 
 [[package]]
 name = "figwig"
-version = "0.3.2"
-source = { git = "https://github.com/jmschrei/figwig.git?rev=main#e8b82e6b9805cd51dc1c3e0f12b185372ad1e83b" }
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numba" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/75/d6/af6bf1b31834a36ae25f65c5c1691ba5f731c498c8713701032a933c99a2/figwig-0.4.0.tar.gz", hash = "sha256:ed7cf8235a5af4dcdb764a94b2d3f1901c93e868cfad9f76c7b541d9a47cd1b3", size = 683701, upload-time = "2026-12-24T21:09:40.531Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/08/4d/4601582290868ebba3188b1ccc175cb514034f547bb906615fb776038be2/figwig-0.4.0-py3-none-any.whl", hash = "sha256:84c1aff07b7552ce6a058df27887c8a5753060360e5ff0ef274964c55e5be3d7", size = 384746, upload-time = "2026-12-24T21:09:39.459Z" },
 ]
 
 [[package]]
@@ -5017,7 +5021,7 @@ interactive = [
 requires-dist = [
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.0" },
     { name = "captum", marker = "extra == 'dev'", specifier = ">=0.5.0" },
-    { name = "figwig", git = "https://github.com/jmschrei/figwig.git?rev=main" },
+    { name = "figwig", specifier = ">=0.4.0" },
     { name = "jinja2", marker = "extra == 'docs'", specifier = ">=3.1.3" },
     { name = "joblib", specifier = ">=1.3" },
     { name = "jupyter", marker = "extra == 'docs'", specifier = ">=1.0" },
