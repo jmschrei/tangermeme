@@ -30,6 +30,29 @@ def _resolve_device(device: str | torch.device | None) -> torch.device:
 	return torch.device(device)
 
 
+def _resolve_dtype(
+	model: torch.nn.Module,
+	dtype: str | torch.dtype | None,
+) -> torch.dtype:
+	"""Resolve a user-supplied dtype argument to a concrete `torch.dtype`.
+
+	If `dtype` is None, return the dtype of the model's first parameter, or
+	`torch.float32` for a model without parameters. A string is the name of a
+	torch dtype, such as `'float16'`.
+	"""
+
+	if dtype is None:
+		try:
+			return next(model.parameters()).dtype
+		except (StopIteration, AttributeError):
+			return torch.float32
+
+	if isinstance(dtype, str):
+		return getattr(torch, dtype)
+
+	return dtype
+
+
 def _autocast_supported(
 	device: torch.device | str,
 	dtype: torch.dtype | None,

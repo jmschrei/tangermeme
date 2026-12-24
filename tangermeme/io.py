@@ -53,7 +53,8 @@ def _load_exclusion_zones(chrom_lengths, exclusion_lists):
 		# Fill in the exclusion zones using the provided coordinates
 		exclusion_list = _interleave_loci(exclusion_lists)
 
-		for _, (chrom, start, end) in exclusion_list.iterrows():
+		for chrom, start, end in exclusion_list.itertuples(index=False,
+			name=None):
 			# A region on a chromosome absent from the sequences cannot
 			# overlap a locus that can be extracted.
 			if chrom not in exclusion_zones:

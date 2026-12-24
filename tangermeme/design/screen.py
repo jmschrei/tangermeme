@@ -172,6 +172,11 @@ def screen(
 		y_hat = predict(model, X, dtype=dtype, device=device, args=args)
 
 		if y is not None:
+			# One target for the whole batch, as torch's losses warn when the
+			# shapes differ.
+			if y.shape[0] == 1 and y.shape[1:] == y_hat.shape[1:]:
+				y = y.expand_as(y_hat)
+
 			current_loss = -loss(y, y_hat).numpy(force=True).reshape(
 				batch_size, -1).sum(axis=1)
 		else:

@@ -14,6 +14,7 @@ from ._compat import _preserve_model_state
 from ._compat import _resolve_device
 from .saliency import saliency
 from .saturation_mutagenesis import _check_span
+from .saturation_mutagenesis import _edit_chunks
 from .saturation_mutagenesis import _edited_inputs
 from .saturation_mutagenesis import _single_edits
 from .utils import _accepts_packed
@@ -182,6 +183,7 @@ def dependency_map(
 					"dimension as X")
 
 	additional_func_kwargs = dict(additional_func_kwargs or {})
+	batch_size = {**kwargs, **additional_func_kwargs}.get('batch_size', 32)
 	device = _resolve_device(device)
 
 	X = X.to_one_hot() if isinstance(X, PackedSequence) else X.type(
@@ -212,20 +214,20 @@ def dependency_map(
 			# Only the substitutions that change a base are made, using the
 			# same helpers as `saturation_mutagenesis`.
 			edits, edit_chars, edit_positions = _single_edits(X[i], start, end)
-			X_edits, args_ = _edited_inputs(X, args, i, edit_chars,
-				edit_positions)
-
-			attr = _attributions(X_edits, args_)
-			attr = attr.sub_(attr0).abs_()
 
 			# Sum the absolute differences into the substituted positions and
 			# divide by how many substitutions each position actually had.
-			totals = torch.zeros(end - start, length, dtype=attr.dtype)
-			totals.index_add_(0, edit_positions - start, attr)
+			totals = torch.zeros(end - start, length, dtype=attr0.dtype)
+			for chunk in _edit_chunks(len(edit_chars), batch_size,
+				X[i].numel()):
+				X_edits, args_ = _edited_inputs(X, args, i, edit_chars[chunk],
+					edit_positions[chunk])
+				attr = _attributions(X_edits, args_).sub_(attr0).abs_()
+				totals.index_add_(0, edit_positions[chunk] - start, attr)
 
 			counts = edits.reshape(n_chars, end - start).sum(dim=0)
 			if dmap is None:
-				dmap = torch.empty(n, length, end - start, dtype=attr.dtype)
+				dmap = torch.empty(n, length, end - start, dtype=attr0.dtype)
 
 			dmap[i] = (totals / counts.unsqueeze(-1)).T
 

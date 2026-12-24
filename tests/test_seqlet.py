@@ -347,6 +347,18 @@ def test_recursive_seqlets_minimum_mass():
 	assert seqlets.loc[2, 'start'] <= 990 and seqlets.loc[2, 'end'] == 1000
 
 
+@pytest.mark.parametrize("kwargs", [{'min_seqlet_len': 0},
+	{'min_seqlet_len': -1}, {'min_seqlet_len': 10, 'max_seqlet_len': 5},
+	{'n_bins': 0}, {'n_bins': 1}])
+def test_recursive_seqlets_invalid_settings(X_laplace, kwargs):
+	"""Lengths and bin counts that no seqlet can be called with raise an
+	error that names the setting."""
+
+	name = "n_bins" if "n_bins" in kwargs else "min_seqlet_len"
+	with pytest.raises(ValueError, match=name):
+		recursive_seqlets(X_laplace, **kwargs)
+
+
 def test_recursive_seqlets_shorter_than_min_seqlet_len():
 	"""A sequence shorter than min_seqlet_len used to be indexed out of bounds.
 	"""
@@ -1857,3 +1869,13 @@ def test_tfmodisco_seqlets_attr_dtypes(dtype):
 	assert len(expected) > 0
 	pandas.testing.assert_frame_equal(tfmodisco_seqlets(X_attr.type(dtype)),
 		expected)
+
+
+def test_tfmodisco_seqlets_shorter_than_window():
+	"""Sequences shorter than the window raise an error naming both."""
+
+	X = torch.randn(2, 20, generator=torch.Generator().manual_seed(0))
+	with pytest.raises(ValueError, match="window_size"):
+		tfmodisco_seqlets(X, window_size=21)
+
+	tfmodisco_seqlets(X, window_size=20, flank=0)

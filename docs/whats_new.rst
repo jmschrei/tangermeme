@@ -26,6 +26,8 @@ io
 
 	- Added ``extract_variants``, which takes a VCF, or a DataFrame with its columns, and a genome and returns the window around each variant with the reference allele and with the alternate allele, along with a DataFrame of the allele each row holds. It handles substitutions, insertions, deletions, and replacements that share no first base, splits multi-allelic variants into one row for each alternate allele, and keeps the input's index. Alleles that cannot be used, such as those whose REF is not what the genome holds, are dropped with a ``TangermemeWarning`` that gives the number for each reason.
 
+	- ``extract_loci`` reads long exclusion lists faster: a list of 1,000,000 regions took 7.1 seconds and takes 0.6.
+
 match
 -----
 
@@ -69,10 +71,21 @@ deep_lift_shap, pisa and saliency
 
 	- ``deep_lift_shap``, ``pisa`` and ``saliency`` run on a CUDA device for a model with a ``torch.nn.LSTM``, ``torch.nn.GRU`` or ``torch.nn.RNN``, where they raised ``RuntimeError: cudnn RNN backward can only be called in training mode``. ``deep_lift_shap`` and ``pisa`` have no rule for these layers, so they treat them as linear and the attributions do not sum to the change in output.
 
+	- ``deep_lift_shap`` and ``pisa`` have a rule for ``torch.nn.Hardtanh``, ``Hardsigmoid``, ``Hardswish``, ``Hardshrink``, ``Tanhshrink``, ``Softsign`` and ``Threshold``. They were treated as linear, with a convergence warning, so attributions for models that use them change.
+
+	- ``deep_lift_shap`` and ``pisa`` give a subclass of a module that has a rule, such as a ``torch.nn.ReLU`` of the user's own, the rule of its closest parent. It raised a ``KeyError``.
+
 saturation_mutagenesis
 ----------------------
 
 	- The predictions for the original sequences are made ``batch_size`` at a time, as those for the edited ones are. They were always made 32 at a time, so lowering ``batch_size`` did not lower their memory.
+
+	- The edited copies of a sequence are built a bounded number at a time, and each sequence is scored as soon as its predictions are made, unless ``raw_outputs=True``. The memory for the copies grew with the square of the length, and the predictions for every sequence were held until the end. The peak falls from 1.65 GB to 0.16 GB for one sequence of 12,000 bp, and from 1.71 GB to 0.65 GB for four of 2,114 bp with 5,000 model outputs. The values are identical.
+
+dependency_map
+--------------
+
+	- The edited copies of a sequence, and their attributions, are made a bounded number at a time. The peak falls from 4.42 GB to 0.90 GB for one sequence of 6,000 bp.
 
 ablate, marginalize and space
 -----------------------------
@@ -108,8 +121,14 @@ design
 
 	- The docstrings say that the model must return a single tensor. They promised support for models that return several, which raises an error.
 
+	- ``screen`` no longer sets off torch's warning that the target and prediction have different shapes when ``y`` has one row for the whole batch. The sequences returned are the same.
+
 seqlet
 ------
+
+	- ``recursive_seqlets`` raises a ``ValueError`` unless ``1 <= min_seqlet_len <= max_seqlet_len`` and ``n_bins`` is at least 2. A negative ``min_seqlet_len`` or an ``n_bins`` of 0 crashed the Python process, and a ``min_seqlet_len`` of 0 or above ``max_seqlet_len`` returned no seqlets.
+
+	- ``tfmodisco_seqlets`` no longer takes ``weak_threshold_for_counting_sign``, which had no effect: the threshold computed from it was never used. The seqlets are the same, and a call on 200 sequences of 2,114 bp is 1.3 times faster.
 
 	- ``tfmodisco_seqlets`` calls the same seqlets whatever the order of the examples in ``X_attr``. Its threshold for each sign is the weakest window that passes ``target_fdr``, or the strongest window when none does, as in the TF-MoDISco procedure. It took the first passing window in the order of ``X_attr``, or the last window, so the threshold was too strict or too loose by an amount that depended on the order. Seqlets change on inputs where neither ``min_passing_frac`` nor ``max_passing_frac`` sets the threshold both before and after. Above 1,000,000 windows the thresholds are set on a random subsample, which still depends on the order.
 
@@ -125,6 +144,8 @@ seqlet
 
 	- ``tfmodisco_seqlets`` is 13 times faster on 100 sequences of 2,114 bp and 7 times faster on 1,000, at one CPU thread. The seqlets are the same.
 
+	- ``tfmodisco_seqlets`` raises a ``ValueError`` when the sequences are shorter than ``window_size``, where it raised a ``RuntimeError`` from torch.
+
 annotate
 --------
 
@@ -135,6 +156,8 @@ annotate
 	- The ``annotate_seqlets`` docstring says that no threshold is applied. It said that an index of -1 is returned for a seqlet without a significant match, which has not been the case: the closest motif is returned for every seqlet, with its p-value.
 
 	- ``count_annotations`` raises a ``ValueError`` when a count does not fit in ``dtype``. Under the default, ``torch.uint8``, 300 annotations were returned as 44, which happens most easily with ``dim``. Counts that fit are unchanged. It also takes ``X`` on a CUDA device, and an ``X`` with no rows when ``shape`` is given, both of which raised a ``RuntimeError``.
+
+	- ``pairwise_annotations`` with no annotations returns zeros when ``shape`` is given, as ``count_annotations`` does, and otherwise raises a ``ValueError`` that says so. It raised a ``RuntimeError`` from torch.
 
 ersatz
 ------
@@ -166,6 +189,10 @@ plot
 	- ``plot_categorical_scatter`` takes ``colors``, which raised an ``UnboundLocalError``.
 
 	- ``plot_logo`` draws the figure once to place annotations, rather than once per label and once per bar, unless the figure has a layout engine such as ``constrained`` or ``tight``. With 10 annotations on 200 bp it is 10 times faster. The plots are the same.
+
+	- ``plot_logo`` and ``interactive_logo`` draw an annotation that starts at the first position shown or ends at the last one. Both were left out without a warning, so a motif at position 0 was missing from the figure.
+
+	- ``plot_logo`` takes annotations whose scores are integers, which raised a ``ValueError``.
 
 Model state
 -----------

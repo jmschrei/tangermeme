@@ -128,6 +128,16 @@ def annotate_seqlets(
 	return torch.from_numpy(idxs).type(torch.int32), torch.from_numpy(p_values)
 
 
+def _as_tensor(x):
+	"""The values of a pandas object or a numpy array as a tensor that shares
+	their memory. A tensor is returned as it is."""
+
+	if isinstance(x, (pandas.Series, pandas.DataFrame)):
+		x = x.values
+
+	return torch.from_numpy(x) if isinstance(x, numpy.ndarray) else x
+
+
 def count_annotations(
 	X: torch.Tensor | tuple,
 	dtype: torch.dtype = torch.uint8,
@@ -179,17 +189,7 @@ def count_annotations(
 	"""
 
 	if isinstance(X, (list, tuple)):
-		x_ = []
-		for x in X:
-			if isinstance(x, pandas.Series):
-				x = x.values
-
-			if isinstance(x, numpy.ndarray):
-				x = torch.from_numpy(x)
-
-			x_.append(x)
-
-		X = torch.vstack(x_).T
+		X = torch.vstack([_as_tensor(x) for x in X]).T
 
 	_validate_input(X, 'X', shape=(-1, 2))
 	if len(X) > 0:
@@ -347,19 +347,17 @@ def pairwise_annotations(
 	"""
 
 	if isinstance(X, (list, tuple)):
-		x_ = []
-		for x in X:
-			if isinstance(x, pandas.Series):
-				x = x.values
+		X = torch.vstack([_as_tensor(x) for x in X]).T
 
-			if isinstance(x, numpy.ndarray):
-				x = torch.from_numpy(x)
+	_validate_input(X, 'X', shape=(-1, 2))
+	if len(X) == 0:
+		if shape is None:
+			raise ValueError("pairwise_annotations requires at least one "
+				"annotation when `shape` is not given.")
 
-			x_.append(x)
+		return torch.zeros(shape, shape, dtype=dtype)
 
-		X = torch.vstack(x_).T
-
-	_validate_input(X, 'X', shape=(-1, 2), min_value=0)
+	_validate_input(X, 'X', min_value=0)
 
 	X[0, 0].__index__()
 	X = X.to(dtype=torch.int64)
@@ -529,12 +527,7 @@ def pairwise_annotations_spacing(
 	if isinstance(X, (list, tuple)):
 		x_ = []
 		for x in X:
-			if isinstance(x, pandas.DataFrame):
-				x = torch.from_numpy(x.values)
-
-			elif isinstance(x, numpy.ndarray):
-				x = torch.from_numpy(x)
-
+			x = _as_tensor(x)
 			if x.ndim == 1:
 				x = x.unsqueeze(1)
 

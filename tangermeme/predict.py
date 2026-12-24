@@ -12,6 +12,7 @@ import torch
 from tqdm import trange
 
 from ._compat import _autocast_supported, _preserve_model_state, _resolve_device
+from ._compat import _resolve_dtype
 from .utils import _accepts_packed
 from .utils import PackedSequence
 
@@ -123,14 +124,7 @@ def predict(
 			"with shape[0] == 0.")
 
 	device = _resolve_device(device)
-
-	if dtype is None:
-		try:
-			dtype = next(model.parameters()).dtype
-		except (StopIteration, AttributeError):
-			dtype = torch.float32
-	elif isinstance(dtype, str):
-		dtype = getattr(torch, dtype)
+	dtype = _resolve_dtype(model, dtype)
 
 	if args is not None:
 		for arg in args:
