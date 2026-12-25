@@ -11,6 +11,7 @@ import numpy
 import torch
 
 
+from ._numba_cache import _check_cache_loads
 from .utils import _accepts_packed
 from .utils import _check_alphabet
 from .utils import _check_packable
@@ -1365,3 +1366,6 @@ def local_dinucleotide_shuffle(
 
 	_warn_unshuffled(n_unshuffled, n_bins)
 	return X_shuf
+
+
+_check_cache_loads(globals())

@@ -26,6 +26,7 @@ import pyfaidx
 
 from tqdm import tqdm
 
+from ._numba_cache import _check_cache_loads
 from .utils import one_hot_encode  # noqa: F401, importable from here
 from .utils import _one_hot_encode_rows
 from .utils import _one_hot_rows_mapping
@@ -2293,3 +2294,6 @@ def extract_variants(
 
 	return ExtractVariantsResult(X_ref=X_ref, X_alt=X_alt,
 		variants=variants[keep])
+
+
+_check_cache_loads(globals())

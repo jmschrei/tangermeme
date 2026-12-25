@@ -10,6 +10,7 @@ import numpy
 import torch
 import pandas
 
+from ._numba_cache import _check_cache_loads
 from .io import read_meme
 from .utils import _check_one_batch_axis
 from .utils import _position_one_hot
@@ -575,3 +576,6 @@ def pairwise_annotations_spacing(
 		y.shape[2], bool(symmetric), y)
 	_check_spacing(d, s0, e0, s1, e1)
 	return torch.from_numpy(y)
+
+
+_check_cache_loads(globals())

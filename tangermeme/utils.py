@@ -20,6 +20,7 @@ import torch
 
 from tqdm import tqdm
 
+from ._numba_cache import _check_cache_loads
 from ._compat import _preserve_model_state
 from ._compat import _resolve_device
 
@@ -2674,3 +2675,6 @@ def information_content(
 	IC = max_h - entropy(X_float, eps=eps)
 	IC[zero_col] = 0.0
 	return IC
+
+
+_check_cache_loads(globals())

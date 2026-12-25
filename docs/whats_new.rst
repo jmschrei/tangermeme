@@ -6,6 +6,15 @@ Release History
 ===============
 
 
+Unreleased
+==========
+
+numba cache
+-----------
+
+	- Processes that compiled a tangermeme function at the same time on an empty numba cache, such as cluster jobs started together after an install, could save one dtype's code under another's. Every process that loaded it then raised ``TypeError: can't unbox array from PyObject into native value`` until the cache was cleared. Each entry is now checked as it is loaded, and a wrong one is compiled again and replaced.
+
+
 Version 1.8.0
 =============
 

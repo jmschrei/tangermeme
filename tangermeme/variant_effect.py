@@ -11,6 +11,7 @@ import numpy
 import torch
 import pandas
 
+from ._numba_cache import _check_cache_loads
 from .utils import _cast_as_tensor
 from .utils import _for_func
 from .utils import _map_rows
@@ -640,3 +641,6 @@ def align_alleles(
 			].masked_fill(is_missing, float('nan'))
 
 	return y_aligned
+
+
+_check_cache_loads(globals())

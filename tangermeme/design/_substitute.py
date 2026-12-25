@@ -3,6 +3,8 @@
 
 import numba
 
+from .._numba_cache import _check_cache_loads
+
 
 @numba.njit(parallel=True, cache=True)
 def _fast_tile_substitute(X, motif, idxs):
@@ -20,3 +22,6 @@ def _fast_tile_substitute(X, motif, idxs):
 
 			for k in range(n_alphabet):
 				X[i, k, j+idx] = motif[k, j]
+
+
+_check_cache_loads(globals())

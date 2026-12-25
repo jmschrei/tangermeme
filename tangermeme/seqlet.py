@@ -17,6 +17,7 @@ from llvmlite import ir
 from numba import types
 from numba.extending import intrinsic
 
+from ._numba_cache import _check_cache_loads
 from .utils import _validate_input
 from .utils import TangermemeWarning
 
@@ -1441,3 +1442,6 @@ def recursive_seqlets(
 	if return_fdr:
 		return RecursiveSeqletsResult(seqlets=seqlets, fdr=fdr)
 	return seqlets
+
+
+_check_cache_loads(globals())
