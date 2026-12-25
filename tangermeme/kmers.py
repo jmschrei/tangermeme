@@ -11,6 +11,7 @@ import numpy as np
 from numba import njit, prange
 import numba
 
+from ._numba_cache import _check_cache_loads
 from .utils import _chunk_rows
 from .utils import _torch_threads
 from .utils import PackedSequence
@@ -287,3 +288,6 @@ def gapped_kmers(
 		(row_idxs, gkmers[row_idxs, col_idxs])), shape=(len(gkmers), 5**max_len))
 
 	return csr_mat
+
+
+_check_cache_loads(globals())
